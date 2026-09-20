@@ -1,23 +1,30 @@
-import { WebdavResourceType } from "./webdav_properties";
+export const DAV_NAMESPACE_HREF = "DAV:";
+export const DAV_NAMESPACE = "D:";
+
+export const CARDDAV_NAMESPACE_HREF = "urn:ietf:params:xml:ns:carddav";
+export const CARDDAV_NAMESPACE = "C:";
+
 
 export interface IWebdavSerializable {
-    serialize(currentNamespace: XmlNamespace): string;
+    serialize(nsStore?: XmlNamespaceStore): string;
 }
 export interface IWebdavDeserializable<T> {
-    deserialize(body: any, parentNamespace: XmlNamespace): T;
+    deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): T;
 }
 
-function buildTag(currentNamespace: XmlNamespace, parentNamespace: XmlNamespace|undefined, tagname: string): [string, string] {
+function buildTag(tagname: string, currentNamespace: XmlNamespace, nsStore?: XmlNamespaceStore): [string, string] {
     let openingTag = "<" + currentNamespace.nsName + tagname;
-    if (parentNamespace && currentNamespace.nsName != parentNamespace.nsName) {
-        openingTag += " xmlns:" + currentNamespace.nsName.split(":")[0] + "=\"" + currentNamespace.nsHref + "\""
+    if (nsStore) {
+        for(let [name, href] of nsStore.getAllNamespaces()) {
+            openingTag += " xmlns:" + name.split(":")[0] + "=\"" + href + "\""
+        }
     }
     openingTag += ">";
     let endTag = "</" + currentNamespace.nsName + tagname + ">";
     return [openingTag, endTag];
 }
 
-export enum WebdavPropfindRequestType {
+export enum WebdavPropRequestType {
     PROP = "PROP",
     PROPNAME = "PROPNAME",
     ALLPROP = "ALLPROP"
@@ -29,26 +36,37 @@ export enum WebdavPropfindDepth {
     DINFINITY = "infinity"
 }
 
+export class XmlNamespaceStore {
+    private xmlNamespaces: Map<string, string> = new Map<string, string>();
+    public registerNamespace(name: string, href: string) {
+        this.xmlNamespaces.set(name, href);
+    }
+    public getNamespaceHref(name: string) {
+        return this.xmlNamespaces.get(name) || "";
+    }
+    public getAllNamespaces() {
+        return this.xmlNamespaces.entries();
+    }
+}
+
 /**
  * @note No direct definition in RFC4918 as this is defined by XML
  */
 export class XmlNamespace implements IWebdavDeserializable<XmlNamespace> {
     constructor(
         public nsName: string = "",
-        public nsHref: string = ""
     ) {
 
     }
 
-    deserialize(body: any, parentNamespace: XmlNamespace): XmlNamespace {
+    deserialize(body: any, parentNamespace: XmlNamespace, nsRegister: XmlNamespaceStore): XmlNamespace {
         this.nsName = parentNamespace.nsName;
-        this.nsHref = parentNamespace.nsHref;
-        if ("$" in body) {
+        if (body instanceof Object && "$" in body) {
             let attributeChild = body["$"];
             let ns = Object.entries(attributeChild).find(e => e[0].startsWith("xmlns:"));
             if (ns) {
                 this.nsName = ns[0].split("xmlns:")[1] + ":";
-                this.nsHref = ns[1] as string;
+                nsRegister.registerNamespace(this.nsName, ns[1] as string);
             }
         }
         return this;
@@ -70,8 +88,8 @@ export class WebdavStatus implements IWebdavSerializable {
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(currentNamespace, undefined, "status");
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("status", new XmlNamespace(DAV_NAMESPACE));
         return openTag + this.httpStatusLine + closeTag + "\r\n";
     }
 }
@@ -90,15 +108,44 @@ export class WebdavStatus implements IWebdavSerializable {
  *
  * @note  <!ELEMENT href (#PCDATA)>
  */
-export class WebdavHref implements IWebdavSerializable  {
+export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<WebdavHref> {
     constructor(
-        public href: string
+        public href: string = ""
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(currentNamespace, undefined, "href");
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("href", new XmlNamespace(DAV_NAMESPACE));
         return openTag + this.href + closeTag + "\r\n";
+    }
+
+    deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavHref {
+        new XmlNamespace().deserialize(body[0], parentNamespace, nsStore);
+        this.href = body[0]._;
+        return this;
+    }
+
+    belongsTo(resourceUri: WebdavHref) {
+        let thisPath = this.href;
+        let basePath = resourceUri.href;
+        if (thisPath.endsWith("/")) {
+            thisPath = thisPath.substring(0, thisPath.length - 1)
+        }
+        if (basePath.endsWith("/")) {
+            basePath = basePath.substring(0, basePath.length - 1)
+        }
+        let thisPathParts = thisPath.split("/");
+        let baseUriParts = basePath.split("/");
+
+        if (thisPathParts.length < baseUriParts.length) {
+            return false;
+        }
+        for(let i = 0; i < baseUriParts.length; i++) {
+            if (thisPathParts[i] != baseUriParts[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 }
 
@@ -120,73 +167,49 @@ export class WebdavHref implements IWebdavSerializable  {
  */
 export class WebdavError implements IWebdavSerializable {
     constructor(
-        public ns: XmlNamespace,
         public error: IWebdavSerializable
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(this.ns, currentNamespace, "error");
-        return openTag + "\r\n" + this.error.serialize(this.ns) + "\r\n" + closeTag + "\r\n";
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("error", new XmlNamespace(DAV_NAMESPACE));
+        return openTag + "\r\n" + this.error.serialize() + "\r\n" + closeTag + "\r\n";
     }
 }
 
-/**
- * 
- *  Name:   prop
- *
- * Purpose:   Contains properties related to a resource.
- *
- *  Description:   A generic container for properties defined on
- *     resources.  All elements inside a 'prop' XML element MUST define
- *     properties related to the resource, although possible property
- *     names are in no way limited to those property names defined in
- *     this document or other standards.  This element MUST NOT contain
- *     text or mixed content.
- *
- * @note <!ELEMENT prop ANY >
- */
-export class WebdavPropertyName implements IWebdavDeserializable<WebdavPropertyName> {
+
+export class WebdavPropertyValue implements IWebdavSerializable, IWebdavDeserializable<WebdavPropertyValue> {
     constructor(
-        public ns: XmlNamespace = new XmlNamespace("", ""),
-        public propertyNames: string[] = []
+        public ns: XmlNamespace = new XmlNamespace(""),
+        public propertyName: string = "",
+        public propertyValue: Uint8Array | IWebdavSerializable | undefined = undefined,
     ) {
 
     }
-
-    deserialize(body: any, parentNamespace: XmlNamespace): WebdavPropertyName {
-        let propChild = Object.values(body)[0] as any;
-        this.ns = new XmlNamespace().deserialize(propChild, parentNamespace);
-        for (let object of Object.entries(propChild)) {
-            if (object[0] == "$") continue;
-            this.propertyNames.push(object[0].split(this.ns.nsName)[1]);
-        }
-        return this;
-    }
-}
-
-export class WebdavPropertyValue implements IWebdavSerializable {
-    constructor(
-        public ns: XmlNamespace,
-        public propertyName: string,
-        public propertyValue: Uint8Array | IWebdavSerializable | undefined,
-    ) {
-
-    }
-    serialize(currentNamespace: XmlNamespace): string {
+    serialize(): string {
         if (this.propertyValue) {
-            let [openTag, closeTag] = buildTag(this.ns, currentNamespace, this.propertyName);
+            let [openTag, closeTag] = buildTag(this.propertyName, this.ns);
             let serial = openTag + "\r\n";
             if (this.propertyValue instanceof Uint8Array) {
                 serial += new TextDecoder().decode(this.propertyValue);
             } else {
-                serial += this.propertyValue.serialize(this.ns);
+                serial += this.propertyValue.serialize();
             }
             serial += closeTag + "\r\n";
             return serial;
         } else {
             return "<" + this.ns.nsName + this.propertyName + "/>\r\n";
         }
+    }
+
+    deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavPropertyValue {
+        let propChild = Object.values(body[1])[0] as any;
+        new XmlNamespace().deserialize(propChild, parentNamespace, nsStore);
+        let namespaceName = (body[0] as string).includes(":") ? ((body[0] as string).split(":")[0] + ":") : "";
+        this.ns = new XmlNamespace(namespaceName);
+        this.propertyName = body[0].split(namespaceName)[1];
+        this.propertyValue = undefined;
+        return this;
     }
 }
 
@@ -204,21 +227,33 @@ export class WebdavPropertyValue implements IWebdavSerializable {
  *
  * @note <!ELEMENT prop ANY >
  */
-export class WebdavProperty implements IWebdavSerializable  {
+export class WebdavProperty implements IWebdavSerializable, IWebdavDeserializable<WebdavProperty>  {
+    public ns: XmlNamespace = new XmlNamespace(DAV_NAMESPACE)
+
     constructor(
-        public ns: XmlNamespace,
-        public propVals: WebdavPropertyValue[]
+        public propVals: WebdavPropertyValue[] = []
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(this.ns, currentNamespace, "prop");
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("prop", this.ns);
         let serial = openTag + "\r\n";
         for (let prop of this.propVals) {
-            serial += prop.serialize(this.ns);
+            serial += prop.serialize();
         }
         serial += closeTag + "\r\n";
         return serial;
+    }
+
+    deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavProperty {
+        let propChild = Object.values(body)[0] as any;
+        this.ns = new XmlNamespace().deserialize(propChild, parentNamespace, nsStore);
+        for (let object of Object.entries(propChild)) {
+            if (object[0] == "$") continue;
+            let propValue = new WebdavPropertyValue().deserialize(object, this.ns, nsStore);
+            this.propVals.push(propValue);
+        }
+        return this;
     }
 }
 
@@ -241,7 +276,7 @@ export class WebdavInclude implements IWebdavDeserializable<WebdavInclude> {
     ) {
 
     }
-    deserialize(body: any, parentNamespace: XmlNamespace): WebdavInclude {
+    deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavInclude {
         let includeChild = Object.values(body)[0] as any;
         for (let object of Object.entries(includeChild)) {
             let propertyName = object[0].split(parentNamespace.nsName)[1];
@@ -263,32 +298,32 @@ export class WebdavInclude implements IWebdavDeserializable<WebdavInclude> {
  * @note <!ELEMENT propfind ( propname | (allprop, include?) | prop ) >
  */
 export class WebdavPropfind implements IWebdavDeserializable<WebdavPropfind> {
+    public ns: XmlNamespace = new XmlNamespace(DAV_NAMESPACE)
     constructor(
-        public type: WebdavPropfindRequestType = WebdavPropfindRequestType.ALLPROP,
-        public prop: WebdavPropertyName | undefined = undefined,
+        public type: WebdavPropRequestType = WebdavPropRequestType.ALLPROP,
+        public prop: WebdavProperty | undefined = undefined,
         public include: WebdavInclude | undefined = undefined,
-        public ns: XmlNamespace = new XmlNamespace("", "")
     ) {
 
     }
 
-    deserialize(body: any, parentNamespace: XmlNamespace): WebdavPropfind {
+    deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavPropfind {
         let propfindChild = Object.values(body)[0] as any;
 
-        let xmlNamespace = new XmlNamespace().deserialize(propfindChild, parentNamespace);
+        let xmlNamespace = new XmlNamespace().deserialize(propfindChild, parentNamespace, nsStore);
         if (xmlNamespace.nsName + "prop" in propfindChild) {
-            this.type = WebdavPropfindRequestType.PROP;
-            this.prop = new WebdavPropertyName().deserialize(propfindChild[xmlNamespace.nsName + "prop"], xmlNamespace);
+            this.type = WebdavPropRequestType.PROP;
+            this.prop = new WebdavProperty().deserialize(propfindChild[xmlNamespace.nsName + "prop"], xmlNamespace, nsStore);
         }
         if (xmlNamespace.nsName + "allprop" in propfindChild) {
             let xml = propfindChild[xmlNamespace.nsName + "allprop"];
-            this.type = WebdavPropfindRequestType.ALLPROP;
+            this.type = WebdavPropRequestType.ALLPROP;
             if (xmlNamespace.nsName + "include" in xml) {
-                this.include = new WebdavInclude().deserialize(xml[xmlNamespace.nsName + "include"], xmlNamespace);
+                this.include = new WebdavInclude().deserialize(xml[xmlNamespace.nsName + "include"], xmlNamespace, nsStore);
             }
         }
         if (xmlNamespace.nsName + "propname" in propfindChild) {
-            this.type = WebdavPropfindRequestType.PROPNAME;
+            this.type = WebdavPropRequestType.PROPNAME;
             // no body
         }
 
@@ -314,8 +349,8 @@ export class WebdavResponseDescription implements IWebdavSerializable  {
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(currentNamespace, undefined, "responsedescription");
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("responsedescription", new XmlNamespace(DAV_NAMESPACE));
         return openTag + "\r\n" + this.responseDescription + "\r\n" + closeTag + "\r\n";
     }
 }
@@ -341,9 +376,9 @@ export class WebdavLocation implements IWebdavSerializable  {
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(currentNamespace, undefined, "location");
-        return openTag + "\r\n" + this.href.serialize(currentNamespace) + "\r\n" + closeTag + "\r\n";
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("location", new XmlNamespace(DAV_NAMESPACE));
+        return openTag + "\r\n" + this.href.serialize() + "\r\n" + closeTag + "\r\n";
     }
 }
 
@@ -376,35 +411,34 @@ export class WebdavResponse implements IWebdavSerializable  {
         public error: WebdavError | undefined,
         public responsedescription: WebdavResponseDescription | undefined,
         public location: WebdavLocation | undefined,
-        public ns: XmlNamespace,
         public status: WebdavStatus | undefined, 
         public propstat: WebdavPropStat[]
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(this.ns, currentNamespace, "response");
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("response", new XmlNamespace(DAV_NAMESPACE));
         let serial = openTag + "\r\n";
-        serial += this.href[0].serialize(this.ns);
+        serial += this.href[0].serialize();
 
         if (this.propstat.length > 0) {
             for (let propstat of this.propstat) {
-                serial += propstat.serialize(this.ns);
+                serial += propstat.serialize();
             }
         } else {
             for (let i = 1; i < this.href.length; i++) {
-                serial += this.href[i].serialize(this.ns);
+                serial += this.href[i].serialize();
             }
-            serial += this.status!.serialize(this.ns);
+            serial += this.status!.serialize();
         }
         if (this.error) {
-            serial += this.error.serialize(this.ns);
+            serial += this.error.serialize();
         }
         if (this.responsedescription) {
-            serial += this.responsedescription.serialize(this.ns);
+            serial += this.responsedescription.serialize();
         }
         if (this.location) {
-            serial += this.location.serialize(this.ns);
+            serial += this.location.serialize();
         }
 
         serial += closeTag + "\r\n";
@@ -435,15 +469,15 @@ export class WebdavPropStat implements IWebdavSerializable  {
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(currentNamespace, undefined, "propstat");
+    serialize(): string {
+        let [openTag, closeTag] = buildTag("propstat", new XmlNamespace(DAV_NAMESPACE));
         let serial = openTag + "\r\n";
 
-        serial += this.prop.serialize(currentNamespace);
+        serial += this.prop.serialize();
 
-        serial += this.status.serialize(currentNamespace);
+        serial += this.status.serialize();
         if (this.responseDescription) {
-            serial += this.responseDescription.serialize(currentNamespace);
+            serial += this.responseDescription.serialize();
         }
         serial += closeTag + "\r\n";
         return serial;
@@ -463,24 +497,68 @@ export class WebdavPropStat implements IWebdavSerializable  {
  *
  * @note <!ELEMENT multistatus (response*, responsedescription?)  >
  */
-export class WebdavMultiStatus implements IWebdavSerializable  {
+export class WebdavMultiStatus implements IWebdavSerializable {
     constructor(
-        public ns: XmlNamespace,
         public response: WebdavResponse[],
         public responseDescription: WebdavResponseDescription | undefined
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
-        let [openTag, closeTag] = buildTag(this.ns, currentNamespace, "multistatus");
+    serialize(nsStore: XmlNamespaceStore): string {
+        let [openTag, closeTag] = buildTag("multistatus", new XmlNamespace(DAV_NAMESPACE), nsStore);
         let serial = openTag + "\r\n";
         if (this.responseDescription) {
-            serial += this.responseDescription.serialize(this.ns);
+            serial += this.responseDescription.serialize();
         }
         for (let response of this.response) {
-            serial += response.serialize(this.ns);
+            serial += response.serialize();
         }
 
+        serial += closeTag + "\r\n";
+        return serial;
+    }
+}
+
+export enum WebdavReportType {
+    ADDRESSBOOK_QUERY
+}
+
+/**
+  *  <!ELEMENT supported-report report>
+  */
+export class WebdavSupportedReport implements IWebdavSerializable {
+    constructor(
+        public supportedReport: WebdavReport
+    ) {
+
+    } 
+    
+    serialize(nsStore?: XmlNamespaceStore): string {
+        let [openTag, closeTag] = buildTag("supported-report", new XmlNamespace(DAV_NAMESPACE), nsStore);
+        let serial = openTag + "\r\n";
+        serial += this.supportedReport.serialize(nsStore);
+        serial += closeTag + "\r\n";
+        return serial;
+    }
+}
+
+/**
+ * <!ELEMENT report ANY>
+ * ANY value: a report element type
+ */
+export class WebdavReport implements IWebdavSerializable {
+    constructor(
+        public queryType: WebdavReportType
+    ) {
+
+    }
+
+    serialize(nsStore?: XmlNamespaceStore): string {
+        let [openTag, closeTag] = buildTag("report", new XmlNamespace(DAV_NAMESPACE), nsStore);
+        let serial = openTag + "\r\n";
+        if (this.queryType == WebdavReportType.ADDRESSBOOK_QUERY) {
+            serial += "<" + CARDDAV_NAMESPACE + "addressbook-query/>"
+        }
         serial += closeTag + "\r\n";
         return serial;
     }

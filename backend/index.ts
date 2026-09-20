@@ -15,7 +15,7 @@ import { DeploymentType } from './deployment';
 import { AdfsOidc } from './framework/adfs_oidc_instance';
 import * as ors from './framework/openrouteservice';
 import { RepeatedTaskScheduler } from './framework/scheduled_events';
-import { WebdavSResource, WebdavSResourceType } from './framework/webdav/elements/storage_elements';
+import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource, WebdavSResourceType } from './framework/webdav/elements/storage_elements';
 import { WebDAVMemoryServer } from './framework/webdav/webdav_memory_server';
 import { WebdavMemoryStorage } from './framework/webdav/webdav_memory_storage';
 import { getLogger } from './logger';
@@ -27,6 +27,7 @@ import { ApiModuleMeta } from './modules/meta/api_meta';
 import { ApiModuleNews } from './modules/news/api_news';
 import { ApiModuleQs } from './modules/qs/api_qs';
 import { ApiModuleTravelExpenses } from './modules/travel-expenses/api_travel-expenses';
+import { WebdavHref } from './framework/webdav/elements/xml/webdav_xmlelements';
 
 
 // ensure c-binding libraries correctly use UTF8 encoding.
@@ -181,33 +182,67 @@ async function startup() {
 
 async function startTestWebDAV() {
     let memoryStore = new WebdavMemoryStorage();
-    let phoneResource = new WebdavSResource(
-        "/carddav/crddv-mrror-phones",
-        WebdavSResourceType.RESOURCE,
+    let phonePrincipal = new WebdavSPrincipal(
+        new WebdavHref("/principals/crddv-mrror-phones/"),
+        [
+
+        ],
+        undefined,
+        config.get("carddav-mirror.USERNAME"),
+        config.get("carddav-mirror.PASSWORD")
+    );
+    let principalsResource = new WebdavSResource(
+        new WebdavHref("/principals/"),
+        [WebdavSResourceType.COLLECTION],
+        [
+
+        ],
+        undefined
+    );
+    let carddavResource = new WebdavSAddressBook(
+        new WebdavHref("/carddav/"),
         [
 
         ],
         undefined
     );
     let rootResource = new WebdavSResource(
-        "/carddav",
-        WebdavSResourceType.COLLECTION,
+        new WebdavHref("/"),
+        [WebdavSResourceType.COLLECTION],
         [
 
         ],
         undefined
     );
 
+    let moduleEntities = getApiModule<ApiModuleEntities>(ApiModuleEntities);
+    // let resources = (await moduleEntities!.getCustomerEntries())?.map(entity => 
+    //     new WebdavSContact("/carddav/" + entity.search, [WebdavSResourceType.RESOURCE], [
+
+    //     ], entity.firstName, entity.givenName, entity.phone || "", entity.street, entity.plz+"", entity.place)
+    // );
+    let resources = [new WebdavSContact(new WebdavHref("/carddav/" + "test.vcf"), [WebdavSResourceType.RESOURCE], [
+        ], "Test", "Kunde", "12345", "Blastreet", "845679", "Somewhere")];
+
+    memoryStore.replaceStorage(resources);
+    memoryStore.registerResource(principalsResource),
     memoryStore.registerResource(rootResource),
-    memoryStore.registerResource(phoneResource),
-    new WebDAVMemoryServer(memoryStore, {
-        mapUsernameToResource(username) {
-            if (username == config.get("carddav-mirror.USERNAME")) {
-                return phoneResource;
-            }
-            return undefined;
+    memoryStore.registerResource(carddavResource),
+    memoryStore.registerResource(phonePrincipal),
+
+    moduleEntities?.registerDataObserver({
+        entityAdded(entityType, commonId) {
+            
+        },
+        entityDeleted(entityType, commonId) {
+            
+        },
+        entityModified(entityType, entity) {
+            
         },
     });
+
+    new WebDAVMemoryServer(memoryStore);
 }
 
 startup();

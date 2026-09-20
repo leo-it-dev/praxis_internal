@@ -1,5 +1,5 @@
 import { WebdavSResourceType } from "../storage_elements";
-import { IWebdavSerializable, XmlNamespace } from "./webdav_xmlelements";
+import { CARDDAV_NAMESPACE, DAV_NAMESPACE, IWebdavSerializable, XmlNamespace } from "./webdav_xmlelements";
 
 /**
  * Name:   resourcetype
@@ -34,14 +34,20 @@ import { IWebdavSerializable, XmlNamespace } from "./webdav_xmlelements";
  */
 export class WebdavResourceType implements IWebdavSerializable {
     constructor(
-        public resourceType: WebdavSResourceType
+        public resourceType: WebdavSResourceType[]
     ) {
 
     }
-    serialize(currentNamespace: XmlNamespace): string {
+    serialize(): string {
         let serial = "";
-        if (this.resourceType == WebdavSResourceType.COLLECTION) {
-            serial = "<" + currentNamespace.nsName + "collection/>\r\n";
+        for (let resourceType of this.resourceType) {
+            if (resourceType == WebdavSResourceType.COLLECTION) {
+                serial += "<" + DAV_NAMESPACE + "collection/>\r\n";
+            } else if (resourceType == WebdavSResourceType.PRINCIPAL) {
+                serial += "<" + DAV_NAMESPACE + "principal/>\r\n"
+            } else if (resourceType == WebdavSResourceType.ADDRESS_BOOK) {
+                serial += "<" + CARDDAV_NAMESPACE + "addressbook/>\r\n"
+            }
         }
         return serial;
     }

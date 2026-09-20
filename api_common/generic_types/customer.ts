@@ -18,6 +18,7 @@ export type MovetaCustomerChunk = Chunk & {
 
 export type IntranetCustomerChunk = Chunk & {
     changed: number,
+    deleted: number,
     image: string | undefined;
     nonpaying: boolean;
     altgpsstreet: string | null;
@@ -29,6 +30,7 @@ export type Customer = CombinedEntity & MovetaCustomerChunk & IntranetCustomerCh
 export const EMPTY_CUSTOMER: Customer = {
     commonId: "",
     changed: 0,
+    deleted: 0,
     altgpsplace: "",
     altgpsplz: null,
     altgpsstreet: "",

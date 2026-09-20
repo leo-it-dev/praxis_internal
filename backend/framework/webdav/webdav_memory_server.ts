@@ -4,23 +4,20 @@ import https = require('node:https');
 import * as config from 'config';
 import { getLogger } from '../../logger';
 import * as ssl from '../../ssl/ssl';
-import { WebdavSResource } from './elements/storage_elements';
+import { WebdavSAddressBook, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
 import { WebdavResourceType } from './elements/xml/webdav_properties';
-import { WebdavHref, WebdavMultiStatus, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropfindRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace } from './elements/xml/webdav_xmlelements';
+import { CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavHref, WebdavMultiStatus, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
 import { WebdavMemoryStorage } from './webdav_memory_storage';
+import { WebdavAddressbookMultiget } from './elements/xml/webdav_carddav_xmlelements';
 
 let logger = getLogger('webdav-memory-server');
-
-export interface IUserResourceMapping {
-    mapUsernameToResource(username: string): WebdavSResource | undefined;
-}
 
 export class WebDAVMemoryServer {
 
     private app?: express.Express;
     private memoryStorage: WebdavMemoryStorage;
 
-    constructor(memoryStore: WebdavMemoryStorage, private userMapping: IUserResourceMapping) {
+    constructor(memoryStore: WebdavMemoryStorage) {
         this.memoryStorage = memoryStore;
 
         let WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
@@ -31,11 +28,31 @@ export class WebDAVMemoryServer {
             normalize: false,
             normalizeTags: false
         }));
+        this.app.use(this.handleOptionsRequest.bind(this));
         this.app.use(this.redirectWellKnown.bind(this));
         this.app.use(this.authenticateWebDAVRequest.bind(this));
         this.app.use(this.handleWebDAVRequest.bind(this));
         https.createServer(ssl.SSL_OPTIONS, this.app).listen(WEBDAV_SERVER_PORT);
         logger.info("WebDAV server started up!", {port: WEBDAV_SERVER_PORT});
+    }
+
+    handleOptionsRequest(req: express.Request, res: express.Response, next: () => void) {
+        if (req.method == "OPTIONS") {
+            let resourcePath = this.resourcePathFromReqPath(req.path);
+            let resourceChilds = this.memoryStorage.getResourceChilds(new WebdavHref(resourcePath), WebdavPropfindDepth.D0);
+            if (resourceChilds.length == 1 && resourceChilds[0] instanceof WebdavSAddressBook) {
+                res.setHeader("DAV", "1, 2, addressbook");
+                res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
+                                        "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
+
+            } else {
+                res.setHeader("DAV", "1, 2");
+            }
+
+            res.status(200).send();
+        } else {
+            next();
+        }
     }
     
     redirectWellKnown(req: express.Request, res: express.Response, next: () => void) {
@@ -70,27 +87,31 @@ export class WebDAVMemoryServer {
         next();
     }
 
-    resolveUsernameToResource(username: string) {
-        return this.userMapping.mapUsernameToResource(username);
-    }
-
     handleWebDAVRequest(req: express.Request, res: express.Response, next: () => void) {
         let headers = new Map<string, string>(
             Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
         );
-        let resourceUri = req.path;
         let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-
-        let userResource = this.resolveUsernameToResource(username);
+        let userResource = this.memoryStorage.resolvePrincipalByUsername(username);
 
         if (!userResource) { // no resource is associated with the logged in user
             res.status(404).send();
             return;
         }
         
+        console.log("")
+        console.log("")
+        console.log("")
+        console.log("")
+        console.log("----  Headers: ", req.body, req.headers, req.path);
+
         switch(req.method.toUpperCase()) {
             case "PROPFIND":
                 this.handlePropfindRequest(req, res, headers, userResource);
+                logger.debug("Processing WebDAV request!", {source: req.ip, method: req.method});
+                break;
+            case "REPORT":
+                this.handleReportRequest(req, res, headers, userResource);
                 logger.debug("Processing WebDAV request!", {source: req.ip, method: req.method});
                 break;
             default:
@@ -99,48 +120,155 @@ export class WebDAVMemoryServer {
                 break;
         }
 
-        console.log("Request: ", req.body);
-
         next();
     }
 
     generateLiveProperties(userResource: WebdavSResource, parentNS: XmlNamespace, resource: WebdavSResource): WebdavPropertyValue[] {
-        return [
-            new WebdavPropertyValue(parentNS, "current-user-principal", new WebdavHref(userResource.resourceUri)),
+        let props: WebdavPropertyValue[] = [
             new WebdavPropertyValue(parentNS, "resourcetype", new WebdavResourceType(resource.type)),
-            new WebdavPropertyValue(parentNS, "principal-URL", new WebdavHref(resource.resourceUri)),
-        ]
+        ];
+
+        if (userResource instanceof WebdavSPrincipal) {
+            props.push(new WebdavPropertyValue(parentNS, "current-user-principal", userResource.resourceUri))
+        }
+
+        if (resource instanceof WebdavSPrincipal) {
+            props.push(new WebdavPropertyValue(parentNS, "principal-URL", resource.resourceUri))
+        }
+
+        props.push(new WebdavPropertyValue(new XmlNamespace(CARDDAV_NAMESPACE), "addressbook-home-set", new WebdavHref("/carddav/")))
+
+        return props;
     }
 
-    propfindPropertyRequested(propname: string, propfind: WebdavPropfind): boolean {
-        if (propfind.type == WebdavPropfindRequestType.ALLPROP) {
+    propertyRequested(propname: string, propType: WebdavPropRequestType, properties: WebdavProperty): boolean {
+        if (propType == WebdavPropRequestType.ALLPROP) {
             return true;
         }
-        if (propfind.type == WebdavPropfindRequestType.PROPNAME) {
+        if (propType == WebdavPropRequestType.PROPNAME) {
             return true;
         }
-        if (propfind.type == WebdavPropfindRequestType.PROP) {
-            return propfind.prop!.propertyNames.find(prop => prop.includes(propname)) != undefined;
+        if (propType == WebdavPropRequestType.PROP) {
+            return properties!.propVals.find(prop => prop.propertyName == propname) != undefined;
         }
         return false;
     }
 
-    propfindPropertiesNotFound(propfind: WebdavPropfind, propertiesFound: WebdavPropertyValue[]): string[] {
-        if (propfind.type == WebdavPropfindRequestType.ALLPROP) {
+    propertiesNotFound(propType: WebdavPropRequestType, properties: WebdavProperty, propertiesFound: WebdavPropertyValue[]): string[] {
+        if (propType == WebdavPropRequestType.ALLPROP) {
             return [];
         }
-        if (propfind.type == WebdavPropfindRequestType.PROPNAME) {
+        if (propType == WebdavPropRequestType.PROPNAME) {
             return [];
         }
-        if (propfind.type == WebdavPropfindRequestType.PROP) {
-            return propfind.prop!.propertyNames.filter(propRequested => !propertiesFound.find(propFound => propFound.propertyName == propRequested));
+        if (propType == WebdavPropRequestType.PROP) {
+            return properties!.propVals.filter(propRequested => !propertiesFound.find(propFound => propFound.propertyName == propRequested.propertyName))
+                    .map(prop => prop.propertyName);
         }
         return [];
     }
 
+    resourcePathFromReqPath(path: string): string {
+        if (!this.memoryStorage.resourceExists(path) && !path.endsWith("/")) {
+            path += "/";
+        }
+        return path;
+    }
+
+    handleReportRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
+        let nsStore = new XmlNamespaceStore();
+        // TODO: Support additional report types
+
+        let report = new WebdavAddressbookMultiget().deserialize(req.body, new XmlNamespace(""), nsStore);
+
+        let nsStoreSerial = new XmlNamespaceStore();
+        nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+        nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
+        let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
+        let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
+        let resource = this.memoryStorage.getResource(new WebdavHref(resourcePathCanonical));
+
+        if (!(resource instanceof WebdavSAddressBook)) {
+            res.status(400).send();
+            return;
+        }
+
+        let omit404 = headers.has("prefer") && headers.get("prefer") == "return=minimal";
+
+        let responses: WebdavResponse[] = [];
+
+        for (const href of report.href) {
+            if (href.belongsTo(resource.resourceUri)) {
+                let child = this.memoryStorage.getResource(href);
+                if (!child) {
+                    continue;
+                }
+
+                let liveProps = this.generateLiveProperties(userResource, rootNamespace, child);
+                let specificProps = child.generateProperties();
+                let deadProperties: WebdavPropertyValue[] = [];
+
+                let allProperties = [...liveProps, ...specificProps, ...deadProperties];
+                allProperties = allProperties.filter(
+                    prop => this.propertyRequested(prop.propertyName, report.type, report.prop!)
+                );
+
+                let propfindPropsNotFound = this.propertiesNotFound(report.type, report.prop!, allProperties);
+
+                let propStats: WebdavPropStat[] = [];
+
+                let successfullPropStat = new WebdavPropStat(
+                    new WebdavProperty(allProperties),
+                    new WebdavStatus("HTTP/1.1 200 OK"),
+                    undefined
+                );
+                propStats.push(successfullPropStat);
+                
+                if (propfindPropsNotFound.length > 0 && !omit404) {
+                    let notFoundPropStat = new WebdavPropStat(
+                        new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
+                        new WebdavStatus("HTTP/1.1 404 Not Found"),
+                        new WebdavResponseDescription("The requested properties were not found on the server.")
+                    );
+                    propStats.push(notFoundPropStat);
+                }
+
+                let response = new WebdavResponse(
+                    [child.resourceUri],
+                    undefined, // error
+                    undefined, // response description
+                    undefined, // location
+                    undefined, // webdav status
+                    propStats
+                );
+                responses.push(response);
+            }
+        }
+        // handle live properties
+        let multistatusResponse = new WebdavMultiStatus(
+            responses,
+            undefined // response description
+        )
+
+        let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
+        let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
+        let body = xmlHeader + bodySerialized;
+
+        console.log("REQ-------------", (req as any).rawBody, req.path);
+        console.log("RES-------------", body);
+
+        res.statusMessage = "Multi-Status";
+        res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
+        res.setHeader("Content-Length", body.length)
+        res.status(207).send(
+            body
+        );
+    }
+
     handlePropfindRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
-        let propfind = new WebdavPropfind().deserialize(req.body, new XmlNamespace("", ""));
-        if (propfind.ns.nsHref != "DAV:") {
+        let nsStore = new XmlNamespaceStore();
+        let propfind = new WebdavPropfind().deserialize(req.body, new XmlNamespace(""), nsStore);
+        if (nsStore.getNamespaceHref(propfind.ns.nsName) != DAV_NAMESPACE_HREF) {
             res.status(400).send();
             return;
         }
@@ -150,67 +278,81 @@ export class WebDAVMemoryServer {
         if (depth == "0") propfindDepth = WebdavPropfindDepth.D0;
         if (depth == "1") propfindDepth = WebdavPropfindDepth.D1;
 
-        let resource = this.memoryStorage.getResource(req.path);
+        let nsStoreSerial = new XmlNamespaceStore();
+        nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+        nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
+        let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
+        let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
+        let resourceChilds = this.memoryStorage.getResourceChilds(new WebdavHref(resourcePathCanonical), propfindDepth);
 
-        if (!resource) {
+        if (resourceChilds.length == 0) {
             res.status(404).send();
             return;
         }
 
-        let rootNamespace = new XmlNamespace("D:", "DAV:");
-        let liveProperties = this.generateLiveProperties(userResource, rootNamespace, resource).filter(
-            prop => this.propfindPropertyRequested(prop.propertyName, propfind)
-        );
-        let deadProperties: WebdavPropertyValue[] = [];
+        let omit404 = headers.has("prefer") && headers.get("prefer") == "return=minimal";
 
-        let allProperties = [...liveProperties, ...deadProperties];
-        let propfindPropsNotFound = this.propfindPropertiesNotFound(propfind, allProperties);
+        let responses: WebdavResponse[] = [];
 
-        //TODO: A login user is a principal -> principal-URI, current-user-principal.
-        // If the resource is not a principal, don't return those two properties.
+        for (let child of resourceChilds) {
+            let liveProps = this.generateLiveProperties(userResource, rootNamespace, child);
+            let specificProps = child.generateProperties();
+            let deadProperties: WebdavPropertyValue[] = [];
 
-        let propStats: WebdavPropStat[] = [];
-        
-        let successfullPropStat = new WebdavPropStat(
-            new WebdavProperty(propfind.ns, liveProperties),
-            new WebdavStatus("HTTP/1.1 200 OK"),
-            undefined
-        );
-        propStats.push(successfullPropStat);
-        
-        if (propfindPropsNotFound.length > 0) {
-            let notFoundPropStat = new WebdavPropStat(
-                new WebdavProperty(propfind.ns, propfindPropsNotFound.map(prop => new WebdavPropertyValue(propfind.ns, prop, undefined))),
-                new WebdavStatus("HTTP/1.1 404 Not Found"),
-                new WebdavResponseDescription("The requested properties were not found on the server.")
+            let allProperties = [...liveProps, ...specificProps, ...deadProperties];
+            allProperties = allProperties.filter(
+                prop => this.propertyRequested(prop.propertyName, propfind.type, propfind.prop!)
             );
-            propStats.push(notFoundPropStat);
+
+            let propfindPropsNotFound = this.propertiesNotFound(propfind.type, propfind.prop!, allProperties);
+
+            let propStats: WebdavPropStat[] = [];
+
+            let successfullPropStat = new WebdavPropStat(
+                new WebdavProperty(allProperties),
+                new WebdavStatus("HTTP/1.1 200 OK"),
+                undefined
+            );
+            propStats.push(successfullPropStat);
+            
+            if (propfindPropsNotFound.length > 0 && !omit404) {
+                let notFoundPropStat = new WebdavPropStat(
+                    new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
+                    new WebdavStatus("HTTP/1.1 404 Not Found"),
+                    new WebdavResponseDescription("The requested properties were not found on the server.")
+                );
+                propStats.push(notFoundPropStat);
+            }
+
+            let response = new WebdavResponse(
+                [child.resourceUri],
+                undefined, // error
+                undefined, // response description
+                undefined, // location
+                undefined, // webdav status
+                propStats
+            );
+            responses.push(response);
         }
 
-        let response = new WebdavResponse(
-            [new WebdavHref(req.path)],
-            undefined, // error
-            undefined, // response description
-            undefined, // location
-            propfind.ns,
-            undefined, // webdav status
-            propStats
-        );
-        
         // handle live properties
         let multistatusResponse = new WebdavMultiStatus(
-            new XmlNamespace("D:", "DAV:"),
-            [
-                response
-            ],
+            responses,
             undefined // response description
         )
 
-        let bodySerialized = multistatusResponse.serialize(new XmlNamespace("", ""));
+        let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
+        let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
+        let body = xmlHeader + bodySerialized;
 
-        console.log(propfind);
-        console.log(multistatusResponse)
-        console.log(bodySerialized);
-        debugger
+        console.log("REQ-------------", (req as any).rawBody, req.path);
+        console.log("RES-------------", body);
+
+        res.statusMessage = "Multi-Status";
+        res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
+        res.setHeader("Content-Length", body.length)
+        res.status(207).send(
+            body
+        );
     }
 }
