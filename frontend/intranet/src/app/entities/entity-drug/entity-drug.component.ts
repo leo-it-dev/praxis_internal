@@ -6,6 +6,7 @@ import { NO_HINT } from '../../hint-ok/hint.component';
 import { IPlaceholderSerializer } from '../../placeholder-field/placeholder-field.component';
 import { IStringify, SearchDropdownComponent } from '../../search-dropdown/search-dropdown.component';
 import { makeUntabbableRecursive } from '../../utilities/dom-util';
+import { DELETABLE_CHUNK_NOT_DELETED } from '../../../../../../api_common/generic_types/chunk';
 
 @Component({
 	selector: 'app-entity-drug',
@@ -121,7 +122,8 @@ export class EntityDrugComponent implements ControlValueAccessor, AfterViewInit 
 				commonId: value.commonId!,
 				// writable
 				reportabilityVerifierMarkedErronous: value.reportabilityVerifierMarkedErronous ?? DrugVerifiedState.eNOT_TESTED,
-				changed: value.changed || 0
+				changed: value.changed || 0,
+				deleted: DELETABLE_CHUNK_NOT_DELETED
 			};
 			return drug;
 		}

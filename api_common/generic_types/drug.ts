@@ -1,4 +1,4 @@
-import { Chunk, CombinedEntity } from "./chunk";
+import { Chunk, CombinedEntity, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk } from "./chunk";
 
 export enum DrugUnitApi {
 	GRAM = "GRAM",
@@ -55,9 +55,8 @@ export enum DrugVerifiedState {
     eNOT_TESTED = 2,
 }
 
-export type IntranetDrugChunk = Chunk & {
+export type IntranetDrugChunk = DeletableChunk & {
     changed: number,
-    deleted: number,
     reportabilityVerifierMarkedErronous: DrugVerifiedState;
 }
 
@@ -66,7 +65,7 @@ export type Drug = CombinedEntity & MovetaDrugChunk & IntranetDrugChunk & HitDru
 export const EMPTY_DRUG: Drug = {
     commonId: "",
     changed: 0,
-    deleted: 0,
+    deleted: DELETABLE_CHUNK_NOT_DELETED,
     forms: [],
     name: "",
     reportabilityVerifierMarkedErronous: DrugVerifiedState.eNOT_TESTED,

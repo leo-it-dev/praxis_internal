@@ -1,5 +1,5 @@
 import { getApiModule, getRepeatedScheduler } from "../..";
-import { CombinedEntity, EntityType } from "../../../api_common/generic_types/chunk";
+import { CombinedEntity, DeletableChunk, EntityType } from "../../../api_common/generic_types/chunk";
 import { Customer, EMPTY_CUSTOMER } from "../../../api_common/generic_types/customer";
 import { UserPermission } from "../../../api_common/permission_types";
 import { ApiModuleAuthorized } from "../../api_module";
@@ -112,16 +112,14 @@ export class ApiModuleCustomerLdapMirror extends ApiModuleAuthorized implements 
 
     registerEndpoints(): void {}
    
-    entityAdded(entityType: EntityType, commonId: string): void {
+    entityAdded(entityType: EntityType, entity: CombinedEntity): void {
         if (entityType == EntityType.CUSTOMER) {
-            let customer = {...EMPTY_CUSTOMER};
-            customer.commonId = commonId;
-            this.memoryStore.storeEntry(this.buildLdapEntryFromCustomer(customer))
+            this.memoryStore.storeEntry(this.buildLdapEntryFromCustomer(entity as Customer))
         }
     }
-    entityDeleted(entityType: EntityType, commonId: string): void {
+    entityDeleted(entityType: EntityType, entity: DeletableChunk): void {
         if (entityType == EntityType.CUSTOMER) {
-            let entry = this.memoryStore.getAllEntries().find(e => e.attributes.find(attr => attr.type.toString() == "commonId")?.vals[0].toString() == commonId)
+            let entry = this.memoryStore.getAllEntries().find(e => e.attributes.find(attr => attr.type.toString() == "commonId")?.vals[0].toString() == entity.commonId)
             if (entry) {
                 this.memoryStore.removeEntry(entry)
             }

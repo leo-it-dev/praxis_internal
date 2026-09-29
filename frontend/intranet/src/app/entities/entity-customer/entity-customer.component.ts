@@ -4,6 +4,7 @@ import { Customer } from '../../../../../../api_common/generic_types/customer';
 import { DatepickerComponent } from '../../datepicker/datepicker.component';
 import { ImagePickerComponent } from '../../image-picker/image-picker.component';
 import { makeUntabbableRecursive } from '../../utilities/dom-util';
+import { DELETABLE_CHUNK_NOT_DELETED } from '../../../../../../api_common/generic_types/chunk';
 
 @Component({
 	selector: 'app-entity-customer',
@@ -153,7 +154,8 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 				altgpsplace: value.altgpsplace || null,
 
 				commonId: value.movetaCustomerId!,
-				changed: value.changed || 0
+				changed: value.changed || 0,
+				deleted: DELETABLE_CHUNK_NOT_DELETED
 			};
 			return customer;
 		}

@@ -6,11 +6,17 @@ import { getLogger } from '../../logger';
 import * as ssl from '../../ssl/ssl';
 import { WebdavSAddressBook, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
 import { WebdavResourceType } from './elements/xml/webdav_properties';
-import { CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavHref, WebdavMultiStatus, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
+import { CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavError, WebdavHref, WebdavMultiStatus, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
 import { WebdavMemoryStorage } from './webdav_memory_storage';
-import { WebdavAddressbookMultiget } from './elements/xml/webdav_carddav_xmlelements';
+import { WebdavAddressbookMultiget, WebdavSyncCollection } from './elements/xml/webdav_carddav_xmlelements';
+import { getServeDomain } from '../..';
 
 let logger = getLogger('webdav-memory-server');
+const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
+
+export function getWebdavServeDomain() {
+    return getServeDomain() + ":" + WEBDAV_SERVER_PORT;
+}
 
 export class WebDAVMemoryServer {
 
@@ -19,10 +25,8 @@ export class WebDAVMemoryServer {
 
     constructor(memoryStore: WebdavMemoryStorage) {
         this.memoryStorage = memoryStore;
-
-        let WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
-
         this.app = express();
+        this.app.set('etag', false);
 
         this.app.use(xmlparser({
             normalize: false,
@@ -41,12 +45,15 @@ export class WebDAVMemoryServer {
             let resourcePath = this.resourcePathFromReqPath(req.path);
             let resourceChilds = this.memoryStorage.getResourceChilds(new WebdavHref(resourcePath), WebdavPropfindDepth.D0);
             if (resourceChilds.length == 1 && resourceChilds[0] instanceof WebdavSAddressBook) {
-                res.setHeader("DAV", "1, 2, addressbook");
+                res.setHeader("DAV", "1, 2, 3, addressbook");
                 res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
                                         "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
-
+                console.log("REQ Options", (req as any).rawBody, req.path, resourceChilds[0]);
             } else {
-                res.setHeader("DAV", "1, 2");
+                res.setHeader("DAV", "1, 2, 3, addressbook");
+                res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
+                                        "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
+                console.log("REQ Options", (req as any).rawBody, req.path);
             }
 
             res.status(200).send();
@@ -57,6 +64,7 @@ export class WebDAVMemoryServer {
     
     redirectWellKnown(req: express.Request, res: express.Response, next: () => void) {
         if (req.path == "/.well-known/carddav") {
+            console.log("REQ-------------", (req as any).rawBody, req.path);
             res
                 .status(301)
                 .setHeader("Location", "/carddav")
@@ -175,10 +183,8 @@ export class WebDAVMemoryServer {
         return path;
     }
 
-    handleReportRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
+    handleAddressbookMultiget(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
         let nsStore = new XmlNamespaceStore();
-        // TODO: Support additional report types
-
         let report = new WebdavAddressbookMultiget().deserialize(req.body, new XmlNamespace(""), nsStore);
 
         let nsStoreSerial = new XmlNamespaceStore();
@@ -265,6 +271,136 @@ export class WebDAVMemoryServer {
         );
     }
 
+    handleSyncCollection(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
+        let nsStore = new XmlNamespaceStore();
+        let report = new WebdavSyncCollection().deserialize(req.body, new XmlNamespace(""), nsStore);
+
+        let nsStoreSerial = new XmlNamespaceStore();
+        nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+        nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
+        let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
+        let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
+        let resource = this.memoryStorage.getResource(new WebdavHref(resourcePathCanonical));
+
+        if (!(resource instanceof WebdavSAddressBook)) {
+            res.status(400).send();
+            return;
+        }
+
+        let syncToken = -1;
+        let invalidToken = false;
+        try {
+            syncToken = WebdavSAddressBook.syncTokenFromUri(new URL(report.syncToken));
+            if (Number.isNaN(syncToken)) {
+                invalidToken = true;
+            }
+        } catch(e) {
+            invalidToken = true;
+        }
+        if (invalidToken) {
+            let nsStoreErr = new XmlNamespaceStore();
+            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+            let precond = new WebdavPrecondValidSyncToken();
+            let error = new WebdavError(precond);
+
+            let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
+            let bodySerialized = error.serialize(nsStoreErr);
+            let body = xmlHeader + bodySerialized;
+
+            res.statusMessage = "Forbidden";
+            res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
+            res.setHeader("Content-Length", body.length)
+            res.status(403).send(
+                body
+            );
+
+            return;
+        }
+        
+        let responses: WebdavResponse[] = [];
+        let currentSyncToken = resource.getSyncTokenUri();
+
+        let changesSinceToken = this.memoryStorage.getSynchronisationChangesAfter(syncToken);
+        for (let resourceAddedOrModifed of changesSinceToken.addedOrModified) {
+            let resource = this.memoryStorage.getResource(new WebdavHref(resourceAddedOrModifed));
+            if (!resource) {
+                continue;
+            }
+
+            let liveProps = this.generateLiveProperties(userResource, rootNamespace, resource);
+            let specificProps = resource.generateProperties();
+            let deadProperties: WebdavPropertyValue[] = [];
+
+            let allProperties = [...liveProps, ...specificProps, ...deadProperties];
+            allProperties = allProperties.filter(
+                prop => this.propertyRequested(prop.propertyName, WebdavPropRequestType.PROP, report.prop!)
+            );
+
+            let propfindPropsNotFound = this.propertiesNotFound(WebdavPropRequestType.PROP, report.prop!, allProperties);
+
+            let propStats: WebdavPropStat[] = [];
+
+            let successfullPropStat = new WebdavPropStat(
+                new WebdavProperty(allProperties),
+                new WebdavStatus("HTTP/1.1 200 OK"),
+                undefined
+            );
+            propStats.push(successfullPropStat);
+
+            if (propfindPropsNotFound.length > 0) {
+                let notFoundPropStat = new WebdavPropStat(
+                    new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
+                    new WebdavStatus("HTTP/1.1 404 Not Found"),
+                    new WebdavResponseDescription("The requested properties were not found on the server.")
+                );
+                propStats.push(notFoundPropStat);
+            }
+
+            let response = new WebdavResponse(
+                [resource.resourceUri],
+                undefined, // error
+                undefined, // response description
+                undefined, // location
+                undefined, // webdav status
+                propStats
+            );
+            responses.push(response);
+        }
+
+        // handle live properties
+        let multistatusResponse = new WebdavMultiStatus(
+            responses,
+            undefined, // response description
+            String(currentSyncToken)
+        )
+
+        let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
+        let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
+        let body = xmlHeader + bodySerialized;
+
+        console.log("REQ-------------", (req as any).rawBody, req.path);
+        console.log("RES-------------", body);
+
+        res.statusMessage = "Multi-Status";
+        res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
+        res.setHeader("Content-Length", body.length)
+        res.status(207).send(
+            body
+        );
+    }
+
+    handleReportRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
+        // TODO: Support additional report types
+        let childs = Object.entries(req.body);
+        for (let [childName, child] of childs) {
+            if (childName.endsWith(":addressbook-multiget")) {
+                this.handleAddressbookMultiget(req, res, headers, userResource);
+            } else if (childName.endsWith(":sync-collection")) {
+                this.handleSyncCollection(req, res, headers, userResource);
+            }
+        }
+    }
+
     handlePropfindRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
         let nsStore = new XmlNamespaceStore();
         let propfind = new WebdavPropfind().deserialize(req.body, new XmlNamespace(""), nsStore);
@@ -346,7 +482,7 @@ export class WebDAVMemoryServer {
         let body = xmlHeader + bodySerialized;
 
         console.log("REQ-------------", (req as any).rawBody, req.path);
-        console.log("RES-------------", body);
+        console.log("RES-------------", body.substring(0, 10000));
 
         res.statusMessage = "Multi-Status";
         res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")

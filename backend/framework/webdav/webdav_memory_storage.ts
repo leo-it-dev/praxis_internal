@@ -1,20 +1,40 @@
-import { WebdavSPrincipal, WebdavSResource, WebdavSResourceType } from "./elements/storage_elements";
+import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource, WebdavSResourceType } from "./elements/storage_elements";
 import { WebdavHref, WebdavPropfindDepth } from "./elements/xml/webdav_xmlelements";
 
 export class WebdavMemoryStorage {
 
     private resources: Map<string, WebdavSResource> = new Map();
+    private deletedContacts: Map<string, number> = new Map();
+
+    public updateSyncTokens(href: WebdavHref, syncToken: number) {
+        for (let resource of this.resources.values()) {
+            if (resource instanceof WebdavSAddressBook && href.belongsTo(resource.resourceUri)) {
+                if (syncToken > resource.syncToken) {
+                    resource.syncToken = syncToken;
+                }
+            }
+        }
+    }
 
     public registerResource(resource: WebdavSResource): boolean {
         if(resource.type.includes(WebdavSResourceType.COLLECTION) && !resource.resourceUri.href.endsWith("/")) {
             resource.resourceUri.href += "/";
         }
 
-        if (this.resources.has(resource.resourceUri.href)) {
-            return false;
+        if (resource instanceof WebdavSContact && this.deletedContacts.has(resource.resourceUri.href)) {
+            this.deletedContacts.delete(resource.resourceUri.href);
         }
+
         this.resources.set(resource.resourceUri.href, resource);
+
+        if (resource instanceof WebdavSContact) {
+            this.updateSyncTokens(resource.resourceUri, resource.changed);
+        }
         return true;
+    }
+
+    public registerDeletedCustomer(resource: string, deleted: number) {
+        this.deletedContacts.set(resource, deleted);
     }
 
     public getResource(path: WebdavHref): WebdavSResource | undefined {
@@ -41,16 +61,15 @@ export class WebdavMemoryStorage {
         return undefined;
     }
 
-    public dropResource(path: string): boolean {
-        if (this.resources.has(path)) {
+    public dropResource(path: string, deleted: number) {
+        let resource = this.resources.get(path);
+        if (resource) {
             this.resources.delete(path);
-            return true;
+            if (resource instanceof WebdavSContact) {
+                this.deletedContacts.set(path, deleted);
+            }
+            this.updateSyncTokens(resource.resourceUri, deleted);
         }
-        return false;
-    }
-
-    public replaceStorage(resources: WebdavSResource[]) {
-        this.resources = new Map(resources.map(r => [r.resourceUri.href, r]));
     }
 
     public getResourceChilds(path: WebdavHref, depth: WebdavPropfindDepth): WebdavSResource[] {
@@ -66,5 +85,22 @@ export class WebdavMemoryStorage {
             }
         }
         return childs;
+    }
+
+    public getSynchronisationChangesAfter(syncStamp: number): {addedOrModified: string[], deleted: string[]} {
+        let addedOrModifed = [];
+        let deleted = [];
+        for (let [uri, res] of this.resources.entries()) {
+            if (res instanceof WebdavSContact && res.changed > syncStamp) {
+                addedOrModifed.push(uri);
+            }
+        }
+        for (let [uri, stamp] of this.deletedContacts.entries()) {
+            if (stamp > syncStamp) {
+                deleted.push(uri);
+            }
+        }
+
+        return { addedOrModified: addedOrModifed, deleted: deleted };
     }
 }

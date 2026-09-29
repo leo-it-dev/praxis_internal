@@ -1,4 +1,4 @@
-import { Chunk, CombinedEntity } from "./chunk"
+import { Chunk, CombinedEntity, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk } from "./chunk"
 
 export type MovetaCustomerChunk = Chunk & {
     // commonId: movetaCustomerId
@@ -16,9 +16,8 @@ export type MovetaCustomerChunk = Chunk & {
     uid: number // kid
 }
 
-export type IntranetCustomerChunk = Chunk & {
+export type IntranetCustomerChunk = DeletableChunk & {
     changed: number,
-    deleted: number,
     image: string | undefined;
     nonpaying: boolean;
     altgpsstreet: string | null;
@@ -30,7 +29,7 @@ export type Customer = CombinedEntity & MovetaCustomerChunk & IntranetCustomerCh
 export const EMPTY_CUSTOMER: Customer = {
     commonId: "",
     changed: 0,
-    deleted: 0,
+    deleted: DELETABLE_CHUNK_NOT_DELETED,
     altgpsplace: "",
     altgpsplz: null,
     altgpsstreet: "",

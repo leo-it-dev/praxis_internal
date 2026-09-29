@@ -1,5 +1,5 @@
 import { IntranetBusinessChunk, MovetaBusinessChunk } from "../../../api_common/generic_types/business";
-import { Chunk } from "../../../api_common/generic_types/chunk";
+import { Chunk, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk } from "../../../api_common/generic_types/chunk";
 import { IntranetCustomerChunk, MovetaCustomerChunk } from "../../../api_common/generic_types/customer";
 import { DrugVerifiedState, HitDrugChunk, IntranetDrugChunk, MovetaDrugChunk } from "../../../api_common/generic_types/drug";
 import { readBusinessesFromMovetaDB, readCustomersFromMovetaDB, readReportableDrugListFromMovetaDB } from "../../framework/moveta/moveta_functions";
@@ -25,6 +25,7 @@ export class IntranetSqliteCustomerEntityDatabase extends WritableHydrationDatab
                     return {
                         commonId: (row as any)['kkenmoveta'],
                         changed: (row as any)['changed'],
+                        deleted: (row as any)['deleted'],
                         image: (row as any)['image'],
                         nonpaying: (row as any)['nonpaying'] == 1,
                         altgpsplace: (row as any)['altgpsplace'],
@@ -43,9 +44,10 @@ export class IntranetSqliteCustomerEntityDatabase extends WritableHydrationDatab
         return new Promise<number>(async (res, rej) => {
             try {
                 chunk.changed = new Date().getTime();
+                let deleted = 0;
                 await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId, chunk.changed, chunk.image, chunk.nonpaying, chunk.altgpsstreet, chunk.altgpsplz, chunk.altgpsplace],
-                    update: "INSERT OR REPLACE INTO customers(kkenmoveta, changed, image, nonpaying, altgpsstreet, altgpsplz, altgpsplace) VALUES (?, ?, ?, ?, ?, ?, ?)"
+                    params: [chunk.commonId, chunk.changed, deleted, chunk.image, chunk.nonpaying, chunk.altgpsstreet, chunk.altgpsplz, chunk.altgpsplace],
+                    update: "INSERT OR REPLACE INTO customers(kkenmoveta, changed, deleted, image, nonpaying, altgpsstreet, altgpsplz, altgpsplace) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
                 });
                 let row = await this.sqlite.sqlFetchFirst("SELECT last_insert_rowid()", []) as any;
                 res(row["last_insert_rowid()"]);
@@ -58,9 +60,10 @@ export class IntranetSqliteCustomerEntityDatabase extends WritableHydrationDatab
     async deleteChunk(chunk: IntranetCustomerChunk): Promise<void> {
         return new Promise<void>(async (res, rej) => {
             try {
+                let deleted = new Date().getTime();
                 await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId],
-                    update: "DELETE FROM customers WHERE kkenmoveta=?;"
+                    params: [deleted, chunk.commonId],
+                    update: "UPDATE customers SET deleted=? WHERE kkenmoveta=?;"
                 });
                 res();
             } catch (err) {
@@ -73,6 +76,7 @@ export class IntranetSqliteCustomerEntityDatabase extends WritableHydrationDatab
         return {
             commonId: commonId,
             changed: new Date().getTime(),
+            deleted: DELETABLE_CHUNK_NOT_DELETED,
             altgpsplace: null,
             altgpsplz: null,
             altgpsstreet: null,
@@ -99,6 +103,7 @@ export class IntranetSqliteBusinessEntityDatabase extends WritableHydrationDatab
                     return {
                         commonId: (row as any)['bkenmoveta'],
                         changed: (row as any)['changed'],
+                        deleted: (row as any)['deleted'],
                         dummy: ""
                     }
                 });
@@ -113,9 +118,10 @@ export class IntranetSqliteBusinessEntityDatabase extends WritableHydrationDatab
         return new Promise<number>(async (res, rej) => {
             try {
                 chunk.changed = new Date().getTime();
+                let deleted = 0;
                 await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId, chunk.changed],
-                    update: "INSERT OR REPLACE INTO business(bkenmoveta, changed) VALUES (?, ?)"
+                    params: [chunk.commonId, chunk.changed, deleted],
+                    update: "INSERT OR REPLACE INTO business(bkenmoveta, changed, deleted) VALUES (?, ?, ?)"
                 });
                 let row = await this.sqlite.sqlFetchFirst("SELECT last_insert_rowid()", []) as any;
                 res(row["last_insert_rowid()"]);
@@ -128,9 +134,10 @@ export class IntranetSqliteBusinessEntityDatabase extends WritableHydrationDatab
     async deleteChunk(chunk: IntranetBusinessChunk): Promise<void> {
         return new Promise<void>(async (res, rej) => {
             try {
+                let deleted = new Date().getTime();
                 await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId],
-                    update: "DELETE FROM business WHERE bkenmoveta=?;"
+                    params: [deleted, chunk.commonId],
+                    update: "UPDATE business SET deleted=? WHERE bkenmoveta=?;"
                 });
                 res();
             } catch (err) {
@@ -143,6 +150,7 @@ export class IntranetSqliteBusinessEntityDatabase extends WritableHydrationDatab
         return {
             commonId: commonId,
             changed: new Date().getTime(),
+            deleted: DELETABLE_CHUNK_NOT_DELETED,
             dummy: ""
         }
     }
@@ -191,6 +199,7 @@ export class IntranetSqliteDrugEntityDatabase extends WritableHydrationDatabase<
                     return {
                         commonId: (row as any)['dkenmoveta'],
                         changed: (row as any)['changed'],
+                        deleted: (row as any)['deleted'],
                         reportabilityVerifierMarkedErronous: (row as any)['markedErronous'],
                     }
                 });
@@ -205,9 +214,10 @@ export class IntranetSqliteDrugEntityDatabase extends WritableHydrationDatabase<
         return new Promise<number>(async (res, rej) => {
             try {
                 chunk.changed = new Date().getTime();
+                let deleted = 0;
                 await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId, chunk.changed, chunk.reportabilityVerifierMarkedErronous],
-                    update: "INSERT OR REPLACE INTO drugs(dkenmoveta, changed, markedErronous) VALUES (?, ?, ?)"
+                    params: [chunk.commonId, chunk.changed, deleted, chunk.reportabilityVerifierMarkedErronous],
+                    update: "INSERT OR REPLACE INTO drugs(dkenmoveta, changed, deleted, markedErronous) VALUES (?, ?, ?, ?)"
                 });
                 let row = await this.sqlite.sqlFetchFirst("SELECT last_insert_rowid()", []) as any;
                 res(row["last_insert_rowid()"]);
@@ -220,9 +230,10 @@ export class IntranetSqliteDrugEntityDatabase extends WritableHydrationDatabase<
     async deleteChunk(chunk: IntranetDrugChunk): Promise<void> {
         return new Promise<void>(async (res, rej) => {
             try {
+                let deleted = new Date().getTime();
                 await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId],
-                    update: "DELETE FROM drugs WHERE dkenmoveta=?;"
+                    params: [deleted, chunk.commonId],
+                    update: "UPDATE drugs SET deleted=? WHERE dkenmoveta=?;"
                 });
                 res();
             } catch (err) {
@@ -235,6 +246,7 @@ export class IntranetSqliteDrugEntityDatabase extends WritableHydrationDatabase<
         return {
             commonId: commonId,
             changed: new Date().getTime(),
+            deleted: 0,
             reportabilityVerifierMarkedErronous: DrugVerifiedState.eNOT_TESTED
         }
     }
@@ -268,13 +280,14 @@ export class HitDrugEntityDatabase extends ReadOnlyEntityDatabase<"hit", HitDrug
                 ...drug,
                 shortsearch: "",
                 changed: 0,
+                deleted: DELETABLE_CHUNK_NOT_DELETED,
                 reportabilityVerifierMarkedErronous: DrugVerifiedState.eVERIFIED_SUCCESSFULLY_REPORTABLE,
             };
         });
     }
 }
 
-export class DummyEntityDatabase extends WritableHydrationDatabase<"dummy", Chunk> {
+export class DummyEntityDatabase extends WritableHydrationDatabase<"dummy", DeletableChunk> {
     readonly context = "dummy" as const;
     readonly databaseName = "dummy" as const;
 
@@ -303,6 +316,7 @@ export class DummyEntityDatabase extends WritableHydrationDatabase<"dummy", Chun
     constructDefaultChunk(commonId: string) {
         return {
             commonId: commonId,
+            deleted: DELETABLE_CHUNK_NOT_DELETED
         }
     }
 }

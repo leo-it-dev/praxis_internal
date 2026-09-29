@@ -4,7 +4,7 @@ import { getRepeatedScheduler } from "../..";
 import { ApiInterfaceEntitiesListOut, ApiInterfacePatchBusinessIn, ApiInterfacePatchBusinessOut, ApiInterfacePatchCustomerIn, ApiInterfacePatchCustomerOut, ApiInterfacePatchDrugIn, ApiInterfacePatchDrugOut } from "../../../api_common/api_entities";
 import { ApiInterfaceEmptyIn } from "../../../api_common/backend_call";
 import { Business } from "../../../api_common/generic_types/business";
-import { Chunk, CombinedEntity, EntityType } from "../../../api_common/generic_types/chunk";
+import { Chunk, CombinedEntity, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk, EntityType } from "../../../api_common/generic_types/chunk";
 import { Customer } from "../../../api_common/generic_types/customer";
 import { Drug } from "../../../api_common/generic_types/drug";
 import { UserPermission } from "../../../api_common/permission_types";
@@ -36,6 +36,7 @@ type EntityProvider<TPrimary extends ReadOnlyEntityDatabase<any, any>, TSecondar
         secondary: TSecondary;
     };
     entities: TEntity[];
+    deleted: DeletableChunk[];
 };
 
 
@@ -46,36 +47,41 @@ type EntityProviders = {
     drugsExternal: EntityProvider<HitDrugEntityDatabase, [DummyEntityDatabase], Drug>,
 };
 
-type DataSourceCombinationResult<TPrimary extends ReadOnlyEntityDatabase<any, any>, TChunk extends Chunk, TSecondary extends readonly WritableHydrationDatabase<any, TChunk>[]> = {
-    combinedEntities: Array<Combine<TPrimary, TSecondary>>;
-    deletedEntities: Set<string>;
-    newlyAddedEntities: Set<string>;
+type DataSourceCombinationResult<
+    TPrimary extends ReadOnlyEntityDatabase<any, any>, 
+    TChunk extends DeletableChunk, 
+    TSecondary extends readonly WritableHydrationDatabase<any, TChunk>[],
+    TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>[]>> = {
+    
+    combinedEntities: Array<TEntity>;
+    deletedEntities: Array<DeletableChunk>;
+    newlyDeletedEntities: Set<DeletableChunk>;
+    newlyAddedEntities: Set<TEntity>;
 }
 type EntityCombinationResult<
     TPrimary extends ReadOnlyEntityDatabase<any, any>, 
-    TSecondary extends readonly WritableHydrationDatabase<any, any>[], 
-    TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>>> = {
+    TSecondary extends readonly WritableHydrationDatabase<any, DeletableChunk>[], 
+    TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>[]>> = {
 
     entity: TEntity|undefined;
-    deletedEntities: Set<string>;
-    newlyAddedEntities: Set<string>;
+    newlyDeletedEntities: Set<DeletableChunk>;
+    newlyAddedEntities: Set<TEntity>;
 }
 type EntityStoreResult<
     TPrimary extends ReadOnlyEntityDatabase<any, any>, 
-    TSecondary extends readonly WritableHydrationDatabase<any, any>[], 
-    TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>>,
-    TProvider extends EntityProvider<TPrimary, TSecondary, TEntity>> = {
+    TSecondary extends readonly WritableHydrationDatabase<any, DeletableChunk>[], 
+    TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>[]>> = {
 
     entity: TEntity|undefined;
-    deletedEntities: Set<string>
-    newlyAddedEntities: Set<string>;
+    newlyDeletedEntities: Set<DeletableChunk>
+    newlyAddedEntities: Set<TEntity>;
 }
 
 
 export interface IEntityUpdate {
     entityModified(entityType: EntityType, entity: CombinedEntity): void;
-    entityDeleted(entityType: EntityType, commonId: string): void;
-    entityAdded(entityType: EntityType, commonId: string): void;
+    entityDeleted(entityType: EntityType, entity: DeletableChunk): void;
+    entityAdded(entityType: EntityType, entity: CombinedEntity): void;
 }
 
 export class ApiModuleEntities extends ApiModuleAuthorized {
@@ -97,6 +103,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new IntranetSqliteCustomerEntityDatabase(this.sqlite())]
                 },
                 entities: [],
+                deleted: []
             },
             business: {
                 sources: {
@@ -104,6 +111,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new IntranetSqliteBusinessEntityDatabase(this.sqlite())]
                 },
                 entities: [],
+                deleted: []
             },
             drugs: {
                 sources: {
@@ -111,6 +119,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new IntranetSqliteDrugEntityDatabase(this.sqlite())]
                 },
                 entities: [],
+                deleted: []
             },
             drugsExternal: {
                 sources: {
@@ -118,6 +127,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new DummyEntityDatabase()]
                 },
                 entities: [],
+                deleted: []
             }
         };
     }
@@ -128,6 +138,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             update: "CREATE TABLE IF NOT EXISTS customers (\
                    kkenmoveta CHAR(8) PRIMARY KEY, \
                    changed DATETIME NOT NULL, \
+                   deleted DATETIME NOT NULL, \
                    image TEXT, \
                    nonpaying INTEGER NOT NULL, \
                    altgpsstreet VARCHAR(64), \
@@ -140,6 +151,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             update: "CREATE TABLE IF NOT EXISTS business (\
                    bkenmoveta CHAR(8) PRIMARY KEY, \
                    changed DATETIME, \
+                   deleted DATETIME NOT NULL, \
                    dummy CHAR(1) \
                 );"
         },
@@ -148,6 +160,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             update: "CREATE TABLE IF NOT EXISTS drugs (\
                    dkenmoveta CHAR(32) PRIMARY KEY, \
                    changed DATETIME, \
+                   deleted DATETIME NOT NULL, \
                    markedErronous INTEGER NOT NULL \
                 );"
         },
@@ -283,13 +296,13 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
 
         try {
             let customerData = (await this.buildCombinedEntities("customers", this.entityProviders.customer, undefined));
-            customerData.deletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.CUSTOMER, c)));
+            customerData.newlyDeletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.CUSTOMER, c)));
             customerData.newlyAddedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityAdded(EntityType.CUSTOMER, c)));
             let businessData = (await this.buildCombinedEntities("businesses", this.entityProviders.business, undefined));
-            businessData.deletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.BUSINESS, c)));
+            businessData.newlyDeletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.BUSINESS, c)));
             businessData.newlyAddedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityAdded(EntityType.BUSINESS, c)));
             let drugData = (await this.buildCombinedEntities("drugs", this.entityProviders.drugs, undefined));
-            drugData.deletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.DRUG, c)));
+            drugData.newlyDeletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.DRUG, c)));
             drugData.newlyAddedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityAdded(EntityType.DRUG, c)));
             await this.buildCombinedEntities("drugsExternal", this.entityProviders.drugsExternal, undefined);
         } catch (err) {
@@ -326,48 +339,68 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         // If it is undefined we updated all entities, so we store all new entities.
         if (commonIdFilter === undefined) {
             provider.entities = combinedChunks.combinedEntities as TEntity;
+            provider.deleted = combinedChunks.deletedEntities;
             return {
                 entity: undefined,
-                deletedEntities: combinedChunks.deletedEntities,
+                newlyDeletedEntities: combinedChunks.newlyDeletedEntities,
                 newlyAddedEntities: combinedChunks.newlyAddedEntities
             }
         } else {
-            // here we just want to update one entity.
-            // Therefore we search for the old one and replace it.
-            let providerOldEntityIdx = provider.entities.findIndex(entity => entity.commonId == commonIdFilter);
-            if (providerOldEntityIdx != -1) {
-                Object.assign(provider.entities[providerOldEntityIdx], combinedChunks.combinedEntities[0] as TEntity)
-                return {
-                    entity: provider.entities[providerOldEntityIdx],
-                    deletedEntities: combinedChunks.deletedEntities,
-                    newlyAddedEntities: combinedChunks.newlyAddedEntities
+            // first let's check if the change actually was applied.
+            // We may get an error condition if the user still existed the last time we checked, but now trying to write changes to the databases
+            // we re-read our primary database and the user may have been deleted. In that case we also must return that information that the user is now deleted.
+            
+            // in this case everything is fine and the user still exists.
+            if (combinedChunks.combinedEntities.length > 0) {
+                // here we just want to update one entity.
+                // Therefore we search for the old one and replace it.
+                let providerOldEntityIdx = provider.entities.findIndex(entity => entity.commonId == commonIdFilter);
+                if (providerOldEntityIdx != -1) {
+                    Object.assign(provider.entities[providerOldEntityIdx], combinedChunks.combinedEntities[0] as TEntity)
+                    return {
+                        entity: provider.entities[providerOldEntityIdx],
+                        newlyDeletedEntities: combinedChunks.newlyDeletedEntities,
+                        newlyAddedEntities: combinedChunks.newlyAddedEntities
+                    }
+                }
+            } else {
+                // if our database update didn't return any rows we know the user has been deleted on the primary database since the last time we checked.
+                provider.entities = provider.entities.filter(entity => (entity as CombinedEntity).commonId != commonIdFilter);
+                let deletedEntity = combinedChunks.deletedEntities.find(entity => entity.commonId == commonIdFilter);
+                if (!deletedEntity) {
+                    this.logger().error("Internal state error! Entity seems to have been deleted from primary database but is not reported as such in deleted entities!", {commonIdFilter: commonIdFilter});
+                } else {
+                    provider.deleted.push(deletedEntity);
                 }
             }
-        }
-
-        return {
-            entity: undefined,
-            deletedEntities: new Set(),
-            newlyAddedEntities: new Set()
+            return {
+                entity: undefined,
+                newlyDeletedEntities: combinedChunks.newlyDeletedEntities,
+                newlyAddedEntities: combinedChunks.newlyAddedEntities
+            }
         }
     }
 
-    private async combineDataSources<TPrimary extends ReadOnlyEntityDatabase<any, any>, TChunk extends Chunk, TSecondary extends readonly WritableHydrationDatabase<any, TChunk>[]>(primary: TPrimary, secondary: TSecondary):
-        Promise<DataSourceCombinationResult<TPrimary, TChunk, TSecondary>> {
-        type Result = Combine<TPrimary, TSecondary>;
-        let entities: Result[] = [];
-        let deletedEntities: Set<string> = new Set();
-        let newlyAddedEntities: Set<string> = new Set();
+    private async combineDataSources<TPrimary extends ReadOnlyEntityDatabase<any, Chunk>, 
+                                    TChunk extends DeletableChunk, 
+                                    TSecondary extends readonly WritableHydrationDatabase<any, TChunk>[],
+                                    TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>[]>>(primary: TPrimary, secondary: TSecondary):
+        Promise<DataSourceCombinationResult<TPrimary, TChunk, TSecondary, TEntity>> {
+        let entities: TEntity[] = [];
+        let deleted: DeletableChunk[] = [];
+        let newlyDeletedEntities: Set<DeletableChunk> = new Set();
+        let newlyAddedEntities: Set<TEntity> = new Set();
 
         // We got all data, now combine it into our internal entity with all information hydrated.
         // We still prioritize moveta, so we try to match each moveta customer chunk with an intranet customer chunk, if available.
 
         secondary.forEach(database => database.copyAcquisitionResultToMutableBuffer());
 
-        for (let baseChunk of primary.getLastAcquisitionResult()) {
+        for (let baseChunk of primary.getLastAcquisitionResult() as EntityOf<TPrimary>[]) {
             // iterate over all chunk provider results and combine all of them
 
             let entity = {};
+            let newlyAdded = false;
 
             for (let hydrationDatabase of secondary) {
                 if (hydrationDatabase instanceof DummyEntityDatabase) {
@@ -379,7 +412,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     // We don't yet have an entry of the customer in our internal intranet database, add a new empty customer chunk entry to our database.
                     let defaultProviderEntityChunk = hydrationDatabase.constructDefaultChunk(baseChunk.commonId);
                     try {
-                        newlyAddedEntities.add(baseChunk.commonId);
+                        newlyAdded = true;
                         await hydrationDatabase.addOrModify(defaultProviderEntityChunk);
                         this.logger().info("Inserted new empty intranet entity chunk into database!", { commonId: baseChunk.commonId })
                     } catch (err) {
@@ -389,7 +422,13 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 }
                 Object.assign(entity, providerEntity);
             }
-            entities.push({ ...baseChunk, ...entity } as Result);
+
+            let combinedEntity = { ...baseChunk, ...entity } as TEntity;
+            if (newlyAdded) {
+                newlyAddedEntities.add(combinedEntity);
+            }
+
+            entities.push(combinedEntity);
         }
 
         // Customers to delete on our intranet representation!
@@ -398,21 +437,25 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         for (let hydrationDatabase of secondary) {
             let remainingDanglingChunks = hydrationDatabase.getRemainingMutableChunks();
             for (let danglingChunk of remainingDanglingChunks) {
-                try {
-                    await hydrationDatabase.deleteChunk(danglingChunk);
-                    deletedEntities.add(danglingChunk.commonId);
-                    this.logger().info("Deleted unused intranet chunk from database!", { commonId: danglingChunk.commonId })
-                } catch (err) {
-                    this.logger().error("Error deleting intranet chunk from database!", { error: err, commonId: danglingChunk.commonId })
+                if (danglingChunk.deleted == DELETABLE_CHUNK_NOT_DELETED) {
+                    try {
+                        await hydrationDatabase.deleteChunk(danglingChunk);
+                        newlyDeletedEntities.add(danglingChunk);
+                        this.logger().info("Deleted unused intranet chunk from database!", { commonId: danglingChunk.commonId })
+                    } catch (err) {
+                        this.logger().error("Error deleting intranet chunk from database!", { error: err, commonId: danglingChunk.commonId })
+                    }
                 }
+                deleted.push(danglingChunk);
             }
         }
 
         return {
             combinedEntities: entities,
-            deletedEntities: deletedEntities,
+            deletedEntities: deleted,
+            newlyDeletedEntities: newlyDeletedEntities,
             newlyAddedEntities: newlyAddedEntities
-        } as DataSourceCombinationResult<TPrimary, TChunk, TSecondary>;
+        };
     }
 
     private async acquireAllChunkSources(context: string, databases: ReadOnlyEntityDatabase<string, any>[], commonIdFilter: string|undefined): Promise<void> {
@@ -446,7 +489,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         TSecondary extends readonly WritableHydrationDatabase<any, any>[], 
         TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>>,
         TProvider extends EntityProvider<TPrimary, TSecondary, TEntity>>(
-            entity: TEntity, databaseProvider: TProvider): Promise<EntityStoreResult<TPrimary, TSecondary, TEntity, TProvider>> {
+            entity: TEntity, databaseProvider: TProvider): Promise<EntityStoreResult<TPrimary, TSecondary, TEntity>> {
 
         // Write the changes to all databases.
         databaseProvider.sources.secondary.forEach(sec => {
@@ -466,6 +509,13 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         this.updateEntityMutex.release();
         return entities;
     }
+    public async getDeletedCustomerEntries(): Promise<DeletableChunk[]> {
+        await this.entitiesLoadedPromise;
+        await this.updateEntityMutex.acquire();
+        let entities = this.entityProviders.customer.deleted;
+        this.updateEntityMutex.release();
+        return entities;
+    }
 
     public async getBusinessEntries(): Promise<Business[]> {
         await this.entitiesLoadedPromise;
@@ -474,11 +524,25 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         this.updateEntityMutex.release();
         return entities;
     }
+    public async getDeletedBusinessEntries(): Promise<DeletableChunk[]> {
+        await this.entitiesLoadedPromise;
+        await this.updateEntityMutex.acquire();
+        let entities = this.entityProviders.business.deleted;
+        this.updateEntityMutex.release();
+        return entities;
+    }
 
     public async getDrugEntities(): Promise<Drug[]> {
         await this.entitiesLoadedPromise;
         await this.updateEntityMutex.acquire();
         let entities = this.entityProviders.drugs.entities;
+        this.updateEntityMutex.release();
+        return entities;
+    }
+    public async getDeletedDrugEntries(): Promise<DeletableChunk[]> {
+        await this.entitiesLoadedPromise;
+        await this.updateEntityMutex.acquire();
+        let entities = this.entityProviders.drugs.deleted;
         this.updateEntityMutex.release();
         return entities;
     }
@@ -497,7 +561,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             let cb = await this.addOrStoreEntity(entity, this.entityProviders.customer);
             this.dataObservers.forEach(obs => {
                 cb.newlyAddedEntities.forEach(newE => obs.entityAdded(EntityType.CUSTOMER, newE));
-                cb.deletedEntities.forEach(newE => obs.entityDeleted(EntityType.CUSTOMER, newE));
+                cb.newlyDeletedEntities.forEach(newE => obs.entityDeleted(EntityType.CUSTOMER, newE));
                 obs.entityModified(EntityType.CUSTOMER, entity);
             });
             return cb.entity;
@@ -509,7 +573,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             let cb = await this.addOrStoreEntity(entity, this.entityProviders.business)
             this.dataObservers.forEach(obs => {
                 cb.newlyAddedEntities.forEach(newE => obs.entityAdded(EntityType.BUSINESS, newE));
-                cb.deletedEntities.forEach(newE => obs.entityDeleted(EntityType.BUSINESS, newE));
+                cb.newlyDeletedEntities.forEach(newE => obs.entityDeleted(EntityType.BUSINESS, newE));
                 obs.entityModified(EntityType.BUSINESS, entity);
             });
             return cb.entity;
@@ -521,7 +585,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             let cb = await this.addOrStoreEntity(entity, this.entityProviders.drugs)
             this.dataObservers.forEach(obs => {
                 cb.newlyAddedEntities.forEach(newE => obs.entityAdded(EntityType.DRUG, newE));
-                cb.deletedEntities.forEach(newE => obs.entityDeleted(EntityType.DRUG, newE));
+                cb.newlyDeletedEntities.forEach(newE => obs.entityDeleted(EntityType.DRUG, newE));
                 obs.entityModified(EntityType.DRUG, entity);
             });
             return cb.entity;

@@ -1,3 +1,6 @@
+import { escapeXml, unescapeXml } from "../../../../utilities/xml";
+import { getWebdavServeDomain } from "../../webdav_memory_server";
+
 export const DAV_NAMESPACE_HREF = "DAV:";
 export const DAV_NAMESPACE = "D:";
 
@@ -90,7 +93,7 @@ export class WebdavStatus implements IWebdavSerializable {
     }
     serialize(): string {
         let [openTag, closeTag] = buildTag("status", new XmlNamespace(DAV_NAMESPACE));
-        return openTag + this.httpStatusLine + closeTag + "\r\n";
+        return openTag + escapeXml(this.httpStatusLine) + closeTag + "\r\n";
     }
 }
 
@@ -109,19 +112,32 @@ export class WebdavStatus implements IWebdavSerializable {
  * @note  <!ELEMENT href (#PCDATA)>
  */
 export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<WebdavHref> {
-    constructor(
-        public href: string = ""
-    ) {
+    public href: string = "";
+    
+    pathToUrl(path: string): string {
+        if (path) {
+            if (path.startsWith("http://") || path.startsWith("https://")) {
+                return path;
+            } else if (path.startsWith("/")) {
+                return getWebdavServeDomain() + path;
+            }
+        }
+        return "";
+    }
 
+    constructor(
+        href: string = ""
+    ) {
+        this.href = this.pathToUrl(href);
     }
     serialize(): string {
         let [openTag, closeTag] = buildTag("href", new XmlNamespace(DAV_NAMESPACE));
-        return openTag + this.href + closeTag + "\r\n";
+        return openTag + escapeXml(this.href) + closeTag + "\r\n";
     }
 
     deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavHref {
-        new XmlNamespace().deserialize(body[0], parentNamespace, nsStore);
-        this.href = body[0]._;
+        new XmlNamespace().deserialize(body, parentNamespace, nsStore);
+        this.href = this.pathToUrl(decodeURI(unescapeXml(body._)));
         return this;
     }
 
@@ -171,8 +187,8 @@ export class WebdavError implements IWebdavSerializable {
     ) {
 
     }
-    serialize(): string {
-        let [openTag, closeTag] = buildTag("error", new XmlNamespace(DAV_NAMESPACE));
+    serialize(nsStore?: XmlNamespaceStore): string {
+        let [openTag, closeTag] = buildTag("error", new XmlNamespace(DAV_NAMESPACE), nsStore);
         return openTag + "\r\n" + this.error.serialize() + "\r\n" + closeTag + "\r\n";
     }
 }
@@ -182,7 +198,8 @@ export class WebdavPropertyValue implements IWebdavSerializable, IWebdavDeserial
     constructor(
         public ns: XmlNamespace = new XmlNamespace(""),
         public propertyName: string = "",
-        public propertyValue: Uint8Array | IWebdavSerializable | undefined = undefined,
+        public propertyValue: Uint8Array | IWebdavSerializable | Array<IWebdavSerializable> | undefined = undefined,
+        public escapeCdata: boolean = false
     ) {
 
     }
@@ -191,7 +208,13 @@ export class WebdavPropertyValue implements IWebdavSerializable, IWebdavDeserial
             let [openTag, closeTag] = buildTag(this.propertyName, this.ns);
             let serial = openTag + "\r\n";
             if (this.propertyValue instanceof Uint8Array) {
-                serial += new TextDecoder().decode(this.propertyValue);
+                if (this.escapeCdata) {
+                    serial += "<![CDATA[" + new TextDecoder().decode(this.propertyValue) + "]]>\r\n";
+                } else {
+                    serial += escapeXml(new TextDecoder().decode(this.propertyValue)) + "\r\n";
+                }
+            } else if (this.propertyValue instanceof Array) {
+                this.propertyValue.forEach(prop => serial += prop.serialize());
             } else {
                 serial += this.propertyValue.serialize();
             }
@@ -351,7 +374,7 @@ export class WebdavResponseDescription implements IWebdavSerializable  {
     }
     serialize(): string {
         let [openTag, closeTag] = buildTag("responsedescription", new XmlNamespace(DAV_NAMESPACE));
-        return openTag + "\r\n" + this.responseDescription + "\r\n" + closeTag + "\r\n";
+        return openTag + "\r\n" + escapeXml(this.responseDescription) + "\r\n" + closeTag + "\r\n";
     }
 }
 
@@ -500,7 +523,8 @@ export class WebdavPropStat implements IWebdavSerializable  {
 export class WebdavMultiStatus implements IWebdavSerializable {
     constructor(
         public response: WebdavResponse[],
-        public responseDescription: WebdavResponseDescription | undefined
+        public responseDescription: WebdavResponseDescription | undefined,
+        public syncToken: string | undefined = undefined
     ) {
 
     }
@@ -514,13 +538,20 @@ export class WebdavMultiStatus implements IWebdavSerializable {
             serial += response.serialize();
         }
 
+        if (this.syncToken) {
+            let [openTag, closeTag] = buildTag("sync-token", new XmlNamespace(DAV_NAMESPACE), nsStore);
+            serial += openTag + escapeXml(this.syncToken) + closeTag + "\r\n";
+        }
+
         serial += closeTag + "\r\n";
         return serial;
     }
 }
 
 export enum WebdavReportType {
-    ADDRESSBOOK_QUERY
+    ADDRESSBOOK_QUERY,
+    SYNC_COLLECTION,
+    ADDRESSBOOK_MULTIGET
 }
 
 /**
@@ -559,7 +590,31 @@ export class WebdavReport implements IWebdavSerializable {
         if (this.queryType == WebdavReportType.ADDRESSBOOK_QUERY) {
             serial += "<" + CARDDAV_NAMESPACE + "addressbook-query/>"
         }
+        if (this.queryType == WebdavReportType.SYNC_COLLECTION) {
+            serial += "<" + DAV_NAMESPACE + "sync-collection/>"
+        }
+        if (this.queryType == WebdavReportType.ADDRESSBOOK_MULTIGET) {
+            serial += "<" + CARDDAV_NAMESPACE + "addressbook-multiget/>"
+        }
         serial += closeTag + "\r\n";
         return serial;
+    }
+}
+
+
+
+
+/**
+ * PRECONDITION valid-sync-token
+ */
+export class WebdavPrecondValidSyncToken implements IWebdavSerializable {
+    constructor(
+    ) {
+
+    }
+
+    serialize(nsStore?: XmlNamespaceStore): string {
+        let [openTag, closeTag] = buildTag("valid-sync-token", new XmlNamespace(DAV_NAMESPACE), nsStore);
+        return openTag + closeTag + "\r\n";
     }
 }

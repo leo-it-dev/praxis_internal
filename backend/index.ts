@@ -28,6 +28,8 @@ import { ApiModuleNews } from './modules/news/api_news';
 import { ApiModuleQs } from './modules/qs/api_qs';
 import { ApiModuleTravelExpenses } from './modules/travel-expenses/api_travel-expenses';
 import { WebdavHref } from './framework/webdav/elements/xml/webdav_xmlelements';
+import { EntityType } from '../api_common/generic_types/chunk';
+import { Customer } from '../api_common/generic_types/customer';
 
 
 // ensure c-binding libraries correctly use UTF8 encoding.
@@ -86,7 +88,7 @@ async function runSecureRedirectServer() {
     // redirect every single incoming request to https
     app.use(function (req, res) {
         redirectionLogger.debug("Redirected request to " + req.url + " from HTTP to HTTPS!");
-        res.redirect('https://' + config.get('generic.SERVE_DOMAIN') + req.originalUrl);
+        res.redirect(getServeDomain() + req.originalUrl);
     });
     app.listen(80);
     redirectionLogger.info("Secure redirect server is running on port 80!");
@@ -182,6 +184,17 @@ async function startup() {
 
 async function startTestWebDAV() {
     let memoryStore = new WebdavMemoryStorage();
+
+    function carddavPathFromCommonId(commonId: string) {
+        return "/carddav/" + commonId + ".vcf";
+    }
+
+    function carddavContactFromEntity(entity: Customer) {
+        // (entity.nonpaying ? "⚠️💸" : "")
+        return new WebdavSContact(new WebdavHref(carddavPathFromCommonId(entity.commonId)), [WebdavSResourceType.RESOURCE], [
+        ], entity.firstName, entity.givenName, entity.phone || "", entity.street, entity.plz+"", entity.place, entity.changed)
+    }
+
     let phonePrincipal = new WebdavSPrincipal(
         new WebdavHref("/principals/crddv-mrror-phones/"),
         [
@@ -216,29 +229,32 @@ async function startTestWebDAV() {
     );
 
     let moduleEntities = getApiModule<ApiModuleEntities>(ApiModuleEntities);
-    // let resources = (await moduleEntities!.getCustomerEntries())?.map(entity => 
-    //     new WebdavSContact("/carddav/" + entity.search, [WebdavSResourceType.RESOURCE], [
+    let resources = (await moduleEntities!.getCustomerEntries())?.map(entity => carddavContactFromEntity(entity));
+    let deletedResources = (await moduleEntities!.getDeletedCustomerEntries());
 
-    //     ], entity.firstName, entity.givenName, entity.phone || "", entity.street, entity.plz+"", entity.place)
-    // );
-    let resources = [new WebdavSContact(new WebdavHref("/carddav/" + "test.vcf"), [WebdavSResourceType.RESOURCE], [
-        ], "Test", "Kunde", "12345", "Blastreet", "845679", "Somewhere")];
-
-    memoryStore.replaceStorage(resources);
     memoryStore.registerResource(principalsResource),
     memoryStore.registerResource(rootResource),
     memoryStore.registerResource(carddavResource),
     memoryStore.registerResource(phonePrincipal),
 
+    resources.forEach(resource => memoryStore.registerResource(resource));
+    deletedResources.forEach(delResource => memoryStore.registerDeletedCustomer(delResource.commonId, delResource.deleted));
+
     moduleEntities?.registerDataObserver({
-        entityAdded(entityType, commonId) {
-            
+        entityAdded(entityType, entity) {
+            if (entityType == EntityType.CUSTOMER) {
+                memoryStore.registerResource(carddavContactFromEntity(entity as Customer));
+            }
         },
-        entityDeleted(entityType, commonId) {
-            
+        entityDeleted(entityType, entity) {
+            if (entityType == EntityType.CUSTOMER) {
+                memoryStore.dropResource(entity.commonId, entity.deleted);
+            }
         },
         entityModified(entityType, entity) {
-            
+            if (entityType == EntityType.CUSTOMER) {
+                memoryStore.registerResource(carddavContactFromEntity(entity as Customer))
+            }
         },
     });
 
@@ -262,4 +278,8 @@ export function getDeploymentType(): DeploymentType {
 
 export function getRepeatedScheduler(): RepeatedTaskScheduler {
     return repeatedTaskScheduler;
+}
+
+export function getServeDomain(): string {
+    return 'https://' + config.get('generic.SERVE_DOMAIN');
 }

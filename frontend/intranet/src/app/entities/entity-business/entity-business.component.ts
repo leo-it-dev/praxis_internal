@@ -2,6 +2,7 @@ import { afterNextRender, AfterViewInit, Component, effect, ElementRef, inject, 
 import { AbstractControl, ControlValueAccessor, FormBuilder, NgControl, ReactiveFormsModule, ValidationErrors, Validators } from '@angular/forms';
 import { Business, EMPTY_BUSINESS } from '../../../../../../api_common/generic_types/business';
 import { makeUntabbableRecursive } from '../../utilities/dom-util';
+import { DELETABLE_CHUNK_NOT_DELETED } from '../../../../../../api_common/generic_types/chunk';
 
 @Component({
 	selector: 'app-entity-business',
@@ -99,7 +100,8 @@ export class EntityBusinessComponent implements ControlValueAccessor, AfterViewI
 				vvvo: value.vvvo!,
 				// writable
 				dummy: "",
-				changed: value.changed || 0
+				changed: value.changed || 0,
+				deleted: DELETABLE_CHUNK_NOT_DELETED
 			};
 			// update values here
 			return business;
