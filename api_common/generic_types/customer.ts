@@ -8,7 +8,9 @@ export type MovetaCustomerChunk = Chunk & {
     street: string, // kstr
     plz: number | null, // kplz
     place: string, // kort
-    phone: string | undefined, // ktel
+    phone: string | undefined, // ktel,
+    phone2: string | undefined, // ktel2
+    handy: string | undefined, // ktelhandy
     memo: string | undefined, // ktext + kmemo
     fax: string | undefined, // ktelfax
     email: string, // kemail
@@ -41,6 +43,8 @@ export const EMPTY_CUSTOMER: Customer = {
     memo: "",
     nonpaying: false,
     phone: "",
+    phone2: "",
+    handy: "",
     place: "",
     plz: 0,
     search: "",

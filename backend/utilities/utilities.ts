@@ -4,6 +4,13 @@ export const b64UrlRegexChar = "[A-Za-z0-9_-]";
 
 let logger = getLogger('utilities');
 
+const VCARD_TEXT_ESCAPE: Record<string,string> = {
+    "\\" : "\\\\",
+    "," : "\\,",
+    ";" : "\\;",
+    "\n" : "\\n"
+};
+
 export function getSystemTimeZone() {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
@@ -62,4 +69,9 @@ export async function sleep(milliseconds: number, callback: ((resOut: () => void
 
 export function ensureIsList<T>(obj: T | T[]): T[] {
     return Array.isArray(obj) ? obj : [obj];
+}
+
+
+export function escapeVcardText(text: string) {
+    return text.replace(/(\\\\)|(,)|(;)|(\n)/g, m => VCARD_TEXT_ESCAPE[m] || m);
 }

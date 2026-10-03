@@ -4,6 +4,9 @@ import { getWebdavServeDomain } from "../../webdav_memory_server";
 export const DAV_NAMESPACE_HREF = "DAV:";
 export const DAV_NAMESPACE = "D:";
 
+export const CALENDAR_NAMESPACE = "E:";
+export const CALENDAR_NAMESPACE_HREF = "http://calendarserver.org/ns/";
+
 export const CARDDAV_NAMESPACE_HREF = "urn:ietf:params:xml:ns:carddav";
 export const CARDDAV_NAMESPACE = "C:";
 
@@ -26,6 +29,17 @@ function buildTag(tagname: string, currentNamespace: XmlNamespace, nsStore?: Xml
     let endTag = "</" + currentNamespace.nsName + tagname + ">";
     return [openingTag, endTag];
 }
+
+function buildEmptyTag(tagname: string, currentNamespace: XmlNamespace, nsStore?: XmlNamespaceStore): string {
+    let tag = "<" + currentNamespace.nsName + tagname;
+    if (nsStore) {
+        for(let [name, href] of nsStore.getAllNamespaces()) {
+            tag += " xmlns:" + name.split(":")[0] + "=\"" + href + "\""
+        }
+    }
+    return tag + "/>";
+}
+
 
 export enum WebdavPropRequestType {
     PROP = "PROP",
@@ -125,11 +139,20 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
         return "";
     }
 
+    urlToPath(url: string) {
+        return new URL(url).pathname;
+    }
+
     constructor(
         href: string = ""
     ) {
         this.href = this.pathToUrl(href);
     }
+
+    get path(): string {
+        return this.urlToPath(this.href);
+    }
+
     serialize(): string {
         let [openTag, closeTag] = buildTag("href", new XmlNamespace(DAV_NAMESPACE));
         return openTag + escapeXml(this.href) + closeTag + "\r\n";
@@ -154,6 +177,29 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
         let baseUriParts = basePath.split("/");
 
         if (thisPathParts.length < baseUriParts.length) {
+            return false;
+        }
+        for(let i = 0; i < baseUriParts.length; i++) {
+            if (thisPathParts[i] != baseUriParts[i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    directChildOf(resourceUri: WebdavHref) {
+        let thisPath = this.href;
+        let basePath = resourceUri.href;
+        if (thisPath.endsWith("/")) {
+            thisPath = thisPath.substring(0, thisPath.length - 1)
+        }
+        if (basePath.endsWith("/")) {
+            basePath = basePath.substring(0, basePath.length - 1)
+        }
+        let thisPathParts = thisPath.split("/");
+        let baseUriParts = basePath.split("/");
+
+        if (thisPathParts.length != baseUriParts.length + 1) {
             return false;
         }
         for(let i = 0; i < baseUriParts.length; i++) {
@@ -205,8 +251,7 @@ export class WebdavPropertyValue implements IWebdavSerializable, IWebdavDeserial
     }
     serialize(): string {
         if (this.propertyValue) {
-            let [openTag, closeTag] = buildTag(this.propertyName, this.ns);
-            let serial = openTag + "\r\n";
+            let serial = "";
             if (this.propertyValue instanceof Uint8Array) {
                 if (this.escapeCdata) {
                     serial += "<![CDATA[" + new TextDecoder().decode(this.propertyValue) + "]]>\r\n";
@@ -218,7 +263,15 @@ export class WebdavPropertyValue implements IWebdavSerializable, IWebdavDeserial
             } else {
                 serial += this.propertyValue.serialize();
             }
-            serial += closeTag + "\r\n";
+
+            if (serial == "") {
+                let tag = buildEmptyTag(this.propertyName, this.ns);
+                serial = tag + "\r\n";
+            } else {
+                let [openTag, closeTag] = buildTag(this.propertyName, this.ns);
+                serial = openTag + "\r\n" + serial + closeTag + "\r\n";
+            }
+
             return serial;
         } else {
             return "<" + this.ns.nsName + this.propertyName + "/>\r\n";
@@ -539,7 +592,7 @@ export class WebdavMultiStatus implements IWebdavSerializable {
         }
 
         if (this.syncToken) {
-            let [openTag, closeTag] = buildTag("sync-token", new XmlNamespace(DAV_NAMESPACE), nsStore);
+            let [openTag, closeTag] = buildTag("sync-token", new XmlNamespace(DAV_NAMESPACE));
             serial += openTag + escapeXml(this.syncToken) + closeTag + "\r\n";
         }
 
@@ -616,5 +669,60 @@ export class WebdavPrecondValidSyncToken implements IWebdavSerializable {
     serialize(nsStore?: XmlNamespaceStore): string {
         let [openTag, closeTag] = buildTag("valid-sync-token", new XmlNamespace(DAV_NAMESPACE), nsStore);
         return openTag + closeTag + "\r\n";
+    }
+}
+
+
+/**
+ * <!-- Privileges -- (Section 3)>
+ * <!ELEMENT read EMPTY>
+ * <!ELEMENT write EMPTY>
+ * <!ELEMENT write-properties EMPTY>
+ * <!ELEMENT write-content EMPTY>
+ * <!ELEMENT unlock EMPTY>
+ * <!ELEMENT read-acl EMPTY>
+ * <!ELEMENT read-current-user-privilege-set EMPTY>
+ * <!ELEMENT write-acl EMPTY>
+ * <!ELEMENT bind EMPTY>
+ * <!ELEMENT unbind EMPTY>
+ * <!ELEMENT all EMPTY>
+ */
+export enum EWebdavUserPrivilege {
+    READ = "read", 
+    WRITE = "write", 
+    WRITE_PROPERTIES = "write-properties", 
+    WRITE_CONTENT = "write-content",
+    UNLOCK = "unlock",
+    READ_ACL = "read-acl",
+    READ_CURRENT_USER_PRIVILEGE_SET = "read-current-user-privilege-set",
+    WRITE_ACL = "write-acl",
+    BIND = "bind",
+    UNBIND = "unbind",
+    ALL = "all"
+}
+
+/**
+ * <!-- DAV:current-user-privilege-set Property (Section 5.4) -->
+ * <!ELEMENT current-user-privilege-set (privilege*)>
+ * <!ELEMENT privilege ANY>
+ */
+export class WebdavCurrentUserPrivilege implements IWebdavSerializable {
+    constructor(
+        public privilages: EWebdavUserPrivilege[]
+    ) {
+
+    }
+    
+    serialize(nsStore?: XmlNamespaceStore): string {
+        let ns = new XmlNamespace(DAV_NAMESPACE);
+        let [openTagPriv, closeTagPriv] = buildTag("privilege", ns, nsStore);
+        let serial = "";
+
+        for (let priv of this.privilages) {
+            let tagPrivSpec = buildEmptyTag(priv, ns, nsStore)
+            serial += openTagPriv + tagPrivSpec + closeTagPriv + "\r\n";
+        }
+
+        return serial;
     }
 }

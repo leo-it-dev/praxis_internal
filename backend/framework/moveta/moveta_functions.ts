@@ -68,6 +68,8 @@ function processCustomerRows(rows: row[]): MovetaCustomerChunk[] {
             plz: parseInt(row.KPLZ) || null,
             place: row.KORT,
             phone: row.KTEL,
+            phone2: row.KTEL2,
+            handy: row.KTELHANDY,
             memo: row.KMEMO,
             fax: row.KTELFAX,
             email: row.KEMAIL,
@@ -109,8 +111,8 @@ export async function readReportableDrugListFromMovetaDB(commonId: string|undefi
 
 export async function readCustomersFromMovetaDB(commonId: string|undefined): Promise<Array<MovetaCustomerChunk>> {
     return new Promise((res, rej) => {
-        let query = commonId == undefined ? "select KKEN1,KNR,KNAM1,KNAM2,KSUCH,KSTR,KPLZ,KORT,KTEL,KTEXT,KMEMO,KTELFAX,KEMAIL,KGEBDAT FROM SYSADM.KUNDEN WHERE KHIDDEN=0 OR KHIDDEN IS NULL"
-                                        :  "select KKEN1,KNR,KNAM1,KNAM2,KSUCH,KSTR,KPLZ,KORT,KTEL,KTEXT,KMEMO,KTELFAX,KEMAIL,KGEBDAT FROM SYSADM.KUNDEN WHERE (KHIDDEN=0 OR KHIDDEN IS NULL) AND KKEN1='" + commonId + "'" 
+        let query = commonId == undefined ? "select KKEN1,KNR,KNAM1,KNAM2,KSUCH,KSTR,KPLZ,KORT,KTEL,KTEL2,KTELHANDY,KTEXT,KMEMO,KTELFAX,KEMAIL,KGEBDAT FROM SYSADM.KUNDEN WHERE KHIDDEN=0 OR KHIDDEN IS NULL"
+                                        :  "select KKEN1,KNR,KNAM1,KNAM2,KSUCH,KSTR,KPLZ,KORT,KTEL,KTEL2,KTELHANDY,KTEXT,KMEMO,KTELFAX,KEMAIL,KGEBDAT FROM SYSADM.KUNDEN WHERE (KHIDDEN=0 OR KHIDDEN IS NULL) AND KKEN1='" + commonId + "'" 
 
         runMovetaSQLQueryCmdLineConvertToUTF8InstallDbIfNeccessary(query).then(rows => {
             let customers = processCustomerRows(rows);

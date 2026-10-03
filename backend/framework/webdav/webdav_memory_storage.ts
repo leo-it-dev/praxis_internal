@@ -1,10 +1,14 @@
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource, WebdavSResourceType } from "./elements/storage_elements";
-import { WebdavHref, WebdavPropfindDepth } from "./elements/xml/webdav_xmlelements";
+import { EWebdavUserPrivilege, WebdavHref, WebdavPropfindDepth } from "./elements/xml/webdav_xmlelements";
 
 export class WebdavMemoryStorage {
 
     private resources: Map<string, WebdavSResource> = new Map();
     private deletedContacts: Map<string, number> = new Map();
+
+    public carddavPathFromCommonId(commonId: string) {
+        return "/ab/carddav/" + commonId + ".vcf";
+    }
 
     public updateSyncTokens(href: WebdavHref, syncToken: number) {
         for (let resource of this.resources.values()) {
@@ -21,11 +25,11 @@ export class WebdavMemoryStorage {
             resource.resourceUri.href += "/";
         }
 
-        if (resource instanceof WebdavSContact && this.deletedContacts.has(resource.resourceUri.href)) {
-            this.deletedContacts.delete(resource.resourceUri.href);
+        if (resource instanceof WebdavSContact && this.deletedContacts.has(resource.resourceUri.path)) {
+            this.deletedContacts.delete(resource.resourceUri.path);
         }
 
-        this.resources.set(resource.resourceUri.href, resource);
+        this.resources.set(resource.resourceUri.path, resource);
 
         if (resource instanceof WebdavSContact) {
             this.updateSyncTokens(resource.resourceUri, resource.changed);
@@ -38,7 +42,7 @@ export class WebdavMemoryStorage {
     }
 
     public getResource(path: WebdavHref): WebdavSResource | undefined {
-        return this.resources.has(path.href) ? this.resources.get(path.href) : undefined;
+        return this.resources.get(path.path);
     }
 
     public resourceExists(path: string): boolean {
@@ -80,27 +84,67 @@ export class WebdavMemoryStorage {
 
         let childs: WebdavSResource[] = [];
         for(let resource of this.resources.values()) {
-            if (resource.belongsTo(path)) {
+            if ((depth == WebdavPropfindDepth.D1 && resource.directChildOf(path)) || (depth == WebdavPropfindDepth.DINFINITY && resource.belongsTo(path))) {
                 childs.push(resource);
             }
         }
         return childs;
     }
 
-    public getSynchronisationChangesAfter(syncStamp: number): {addedOrModified: string[], deleted: string[]} {
+    public getSynchronisationChangesAfter(addressBook: WebdavSAddressBook, syncStamp: number): {addedOrModified: string[], deleted: string[]} {
         let addedOrModifed = [];
         let deleted = [];
         for (let [uri, res] of this.resources.entries()) {
-            if (res instanceof WebdavSContact && res.changed > syncStamp) {
+            if (res.resourceUri.belongsTo(addressBook.resourceUri) && res instanceof WebdavSContact && res.changed > syncStamp) {
                 addedOrModifed.push(uri);
             }
         }
         for (let [uri, stamp] of this.deletedContacts.entries()) {
-            if (stamp > syncStamp) {
+            if (new WebdavHref(uri).belongsTo(addressBook.resourceUri) && stamp > syncStamp) {
                 deleted.push(uri);
             }
         }
 
         return { addedOrModified: addedOrModifed, deleted: deleted };
+    }
+
+    public findParent(resource: WebdavSResource): WebdavSResource|undefined {
+        for (let parentResource of this.resources.values()) {
+            if (resource.belongsTo(parentResource.resourceUri) && resource.resourceUri.path != parentResource.resourceUri.path) {
+                return parentResource;
+            }
+        }
+        return undefined;
+    }
+ 
+    public evaluateEffectiveACLOnResource(resource: WebdavSResource, principal: WebdavSPrincipal): EWebdavUserPrivilege[] {
+        // TODO: This is a VERY basic implementation that get's our needs implemented.
+        // Maybe implement more features in the future that actually comply with the RFC.
+        // TODO: inheritance, deny, all privilege, group membership...
+        // TODO: Restructure resources to be a tree structure. Then we could just traverse the tree upwards.
+
+        let currentResource: WebdavSResource | undefined = resource;
+
+        let accumACL = [EWebdavUserPrivilege.READ, 
+                        EWebdavUserPrivilege.WRITE, 
+                        EWebdavUserPrivilege.WRITE_PROPERTIES, 
+                        EWebdavUserPrivilege.WRITE_CONTENT,
+                        EWebdavUserPrivilege.UNLOCK,
+                        EWebdavUserPrivilege.READ_ACL, 
+                        EWebdavUserPrivilege.READ_CURRENT_USER_PRIVILEGE_SET, 
+                        EWebdavUserPrivilege.WRITE_ACL, 
+                        EWebdavUserPrivilege.BIND, 
+                        EWebdavUserPrivilege.UNBIND, 
+        ];
+
+        do {
+            let currResourceACL = currentResource.acl?.get(principal);
+            if (currResourceACL) {
+                accumACL = accumACL.filter(priv => currResourceACL.includes(priv))
+            }
+        }
+        while ((currentResource = this.findParent(currentResource)) != undefined);
+
+        return accumACL;
     }
 }

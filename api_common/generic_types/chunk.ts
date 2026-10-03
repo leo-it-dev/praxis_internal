@@ -15,4 +15,5 @@ export enum EntityType {
 	CUSTOMER,
 	BUSINESS,
 	DRUG,
+	VCARD
 }

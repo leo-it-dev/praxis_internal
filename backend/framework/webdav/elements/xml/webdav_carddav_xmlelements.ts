@@ -95,7 +95,7 @@ export class WebdavSyncCollection implements IWebdavDeserializable<WebdavSyncCol
             if (childTag.endsWith(":sync-token")) {
                 let syncUri = (child as any)[0] as string;
                 if (syncUri.includes("/sync")) {
-                    this.syncToken = new URL(new WebdavHref(syncUri).href).pathname.split("/sync/")[1];
+                    this.syncToken = syncUri;
                 } else {
                     this.syncToken = "";
                 }

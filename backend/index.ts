@@ -27,9 +27,10 @@ import { ApiModuleMeta } from './modules/meta/api_meta';
 import { ApiModuleNews } from './modules/news/api_news';
 import { ApiModuleQs } from './modules/qs/api_qs';
 import { ApiModuleTravelExpenses } from './modules/travel-expenses/api_travel-expenses';
-import { WebdavHref } from './framework/webdav/elements/xml/webdav_xmlelements';
+import { EWebdavUserPrivilege, WebdavHref } from './framework/webdav/elements/xml/webdav_xmlelements';
 import { EntityType } from '../api_common/generic_types/chunk';
 import { Customer } from '../api_common/generic_types/customer';
+import { VCard3Tel, VCard3TelType } from './framework/webdav/vcard';
 
 
 // ensure c-binding libraries correctly use UTF8 encoding.
@@ -185,14 +186,34 @@ async function startup() {
 async function startTestWebDAV() {
     let memoryStore = new WebdavMemoryStorage();
 
-    function carddavPathFromCommonId(commonId: string) {
-        return "/carddav/" + commonId + ".vcf";
-    }
-
     function carddavContactFromEntity(entity: Customer) {
-        // (entity.nonpaying ? "⚠️💸" : "")
-        return new WebdavSContact(new WebdavHref(carddavPathFromCommonId(entity.commonId)), [WebdavSResourceType.RESOURCE], [
-        ], entity.firstName, entity.givenName, entity.phone || "", entity.street, entity.plz+"", entity.place, entity.changed)
+        let firstName = "";
+        let givenName = "";
+        if (entity.givenName.trim() == "" && entity.firstName.includes(" "))
+        {
+            firstName = entity.firstName.split(" ")[0];
+            givenName = entity.firstName.substring(entity.firstName.indexOf(" ") + 1, entity.firstName.length);
+        } else {
+            firstName = entity.firstName;
+            givenName = entity.givenName;
+        }
+
+        let telephones: VCard3Tel[] = [];
+        if (entity.phone) {
+            telephones.push({ number: entity.phone, type: [VCard3TelType.work, VCard3TelType.voice] })
+        }
+        if (entity.phone2) {
+            telephones.push({ number: entity.phone2, type: [VCard3TelType.work, VCard3TelType.voice] })
+        }
+        if (entity.handy) {
+            telephones.push({ number: entity.handy, type: [VCard3TelType.cell, VCard3TelType.voice] })
+        }
+        if (entity.fax) {
+            telephones.push({ number: entity.fax, type: [VCard3TelType.fax] })
+        }
+
+        return new WebdavSContact(entity.commonId, new WebdavHref(memoryStore.carddavPathFromCommonId(entity.commonId)), [WebdavSResourceType.RESOURCE], [
+        ], firstName, givenName + (entity.nonpaying ? "⚠️💸" : ""), telephones, entity.street, entity.plz+"", entity.place, entity.changed, entity.image, entity.memo, undefined)
     }
 
     let phonePrincipal = new WebdavSPrincipal(
@@ -202,7 +223,8 @@ async function startTestWebDAV() {
         ],
         undefined,
         config.get("carddav-mirror.USERNAME"),
-        config.get("carddav-mirror.PASSWORD")
+        config.get("carddav-mirror.PASSWORD"),
+        undefined
     );
     let principalsResource = new WebdavSResource(
         new WebdavHref("/principals/"),
@@ -210,35 +232,71 @@ async function startTestWebDAV() {
         [
 
         ],
+        undefined,
         undefined
     );
-    let carddavResource = new WebdavSAddressBook(
-        new WebdavHref("/carddav/"),
+
+    let addressBookRoot = new WebdavSResource(
+        new WebdavHref("/ab/"),
+        [WebdavSResourceType.COLLECTION],
         [
 
         ],
-        undefined
+        undefined,
+        new Map([
+            [phonePrincipal, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
+        ])
     );
+
+    let carddavResource = new WebdavSAddressBook(
+        new WebdavHref("/ab/carddav/"),
+        [
+
+        ],
+        undefined,
+        new Map([
+            [phonePrincipal, [EWebdavUserPrivilege.READ]]
+        ]),
+        "Pegasus-Mirror"
+    );
+
+    let carddavResourceWritable = new WebdavSAddressBook(
+        new WebdavHref("/ab/carddavwr/"),
+        [
+
+        ],
+        undefined,
+        new Map([
+            [phonePrincipal, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
+        ]),
+        "Sonstiges"
+    );
+
     let rootResource = new WebdavSResource(
         new WebdavHref("/"),
         [WebdavSResourceType.COLLECTION],
         [
 
         ],
-        undefined
+        undefined,
+        new Map([
+            [phonePrincipal, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
+        ])
     );
 
     let moduleEntities = getApiModule<ApiModuleEntities>(ApiModuleEntities);
     let resources = (await moduleEntities!.getCustomerEntries())?.map(entity => carddavContactFromEntity(entity));
     let deletedResources = (await moduleEntities!.getDeletedCustomerEntries());
 
-    memoryStore.registerResource(principalsResource),
     memoryStore.registerResource(rootResource),
+    memoryStore.registerResource(addressBookRoot),
+    memoryStore.registerResource(principalsResource),
     memoryStore.registerResource(carddavResource),
+    memoryStore.registerResource(carddavResourceWritable),
     memoryStore.registerResource(phonePrincipal),
 
     resources.forEach(resource => memoryStore.registerResource(resource));
-    deletedResources.forEach(delResource => memoryStore.registerDeletedCustomer(delResource.commonId, delResource.deleted));
+    deletedResources.forEach(delResource => memoryStore.registerDeletedCustomer(new WebdavHref(memoryStore.carddavPathFromCommonId(delResource.commonId)).path, delResource.deleted));
 
     moduleEntities?.registerDataObserver({
         entityAdded(entityType, entity) {
@@ -248,7 +306,7 @@ async function startTestWebDAV() {
         },
         entityDeleted(entityType, entity) {
             if (entityType == EntityType.CUSTOMER) {
-                memoryStore.dropResource(entity.commonId, entity.deleted);
+                memoryStore.dropResource(new WebdavHref(memoryStore.carddavPathFromCommonId(entity.commonId)).path, entity.deleted);
             }
         },
         entityModified(entityType, entity) {
@@ -258,7 +316,7 @@ async function startTestWebDAV() {
         },
     });
 
-    new WebDAVMemoryServer(memoryStore);
+    new WebDAVMemoryServer(memoryStore, getApiModule(ApiModuleEntities)!);
 }
 
 startup();
