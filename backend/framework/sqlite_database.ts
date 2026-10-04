@@ -36,11 +36,12 @@ export class SQLiteDB {
 						resolve();
 					});
 				} else {
-					this.database!.run(update.update, update.params, (err) => {
+					this.database!.run(update.update, update.params, function (err) {
 						if (err) reject(err);
 						resolve();
 					});
 				}
+
 			} catch(e) {
 				reject("error: " + e);
 			}

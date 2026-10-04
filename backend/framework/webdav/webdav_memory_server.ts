@@ -4,15 +4,17 @@ import https = require('node:https');
 import * as config from 'config';
 import { getServeDomain } from '../..';
 import { CombinedEntity, DeletableChunk, EntityType } from '../../../api_common/generic_types/chunk';
-import { Vcard } from '../../../api_common/generic_types/vcard';
+import { Vcard, WebdavSResourceType } from '../../../api_common/generic_types/vcard';
 import { getLogger } from '../../logger';
 import { ApiModuleEntities, IEntityUpdate } from '../../modules/entities/api_entities';
 import * as ssl from '../../ssl/ssl';
-import { WebdavSAddressBook, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
+import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
 import { WebdavAddressbookMultiget, WebdavSyncCollection } from './elements/xml/webdav_carddav_xmlelements';
 import { WebdavResourceType } from './elements/xml/webdav_properties';
 import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavCurrentUserPrivilege, WebdavError, WebdavHref, WebdavMultiStatus, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
 import { WebdavMemoryStorage } from './webdav_memory_storage';
+import { WebdavStorageController } from './webdav_storage_controller';
+import { VCard3 } from './vcard';
 
 let logger = getLogger('webdav-memory-server');
 const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
@@ -21,17 +23,13 @@ export function getWebdavServeDomain() {
     return getServeDomain() + ":" + WEBDAV_SERVER_PORT;
 }
 
-export class WebDAVMemoryServer implements IEntityUpdate {
+export class WebDAVMemoryServer {
 
     private app?: express.Express;
-    private memoryStorage: WebdavMemoryStorage;
-    private entityStorage: ApiModuleEntities;
+    private storage: WebdavStorageController;
 
-    private entityStorageVcard: Vcard[] = [];
-
-    constructor(memoryStore: WebdavMemoryStorage, entityStorage: ApiModuleEntities) {
-        this.memoryStorage = memoryStore;
-        this.entityStorage = entityStorage;
+    constructor(storageController: WebdavStorageController) {
+        this.storage = storageController;
 
         this.app = express();
         this.app.set('etag', false);
@@ -45,29 +43,6 @@ export class WebDAVMemoryServer implements IEntityUpdate {
         this.app.use(this.handleWebDAVRequest.bind(this));
         https.createServer(ssl.SSL_OPTIONS, this.app).listen(WEBDAV_SERVER_PORT);
         logger.info("WebDAV server started up!", {port: WEBDAV_SERVER_PORT});
-
-        this.entityStorage.registerDataObserver(this);
-
-        this.entityStorage.getVcardEntities().then(entities => {
-            this.entityStorageVcard = entities;
-        });
-    }
-
-    entityAdded(entityType: EntityType, entity: CombinedEntity): void {
-        if (entityType == EntityType.VCARD) {
-            this.entityStorageVcard.push(entity as Vcard);
-        }
-    }
-    entityDeleted(entityType: EntityType, entity: DeletableChunk): void {
-        if (entityType == EntityType.VCARD) {
-            this.entityStorageVcard = this.entityStorageVcard.filter(v => v.commonId != entity.commonId);
-        }
-    }
-    entityModified(entityType: EntityType, entity: CombinedEntity): void {
-        if (entityType == EntityType.VCARD) {
-            this.entityStorageVcard = this.entityStorageVcard.filter(e => e.commonId != entity.commonId);
-            this.entityStorageVcard.push(entity as Vcard);
-        }
     }
 
     parseXmlBody(req: express.Request, res: express.Response, next: () => void) {
@@ -86,7 +61,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
     handleOptionsRequest(req: express.Request, res: express.Response, next: () => void) {
         if (req.method == "OPTIONS") {
             let resourcePath = this.resourcePathFromReqPath(req.path);
-            let resourceChilds = this.memoryStorage.getResourceChilds(new WebdavHref(resourcePath), WebdavPropfindDepth.D0);
+            let resourceChilds = this.storage.getResourceChilds(new WebdavHref(resourcePath), WebdavPropfindDepth.D0);
             if (resourceChilds.length == 1 && resourceChilds[0] instanceof WebdavSAddressBook) {
                 res.setHeader("DAV", "1, 2, 3, addressbook");
                 res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
@@ -108,7 +83,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
     handleGetRequest(req: express.Request, res: express.Response, next: () => void) {
         if (req.method == "GET") {
             let resourcePath = this.resourcePathFromReqPath(req.path);
-            let resource = this.memoryStorage.getResource(new WebdavHref(resourcePath));
+            let resource = this.storage.getResource(new WebdavHref(resourcePath));
             if (!resource || !resource.content) {
                 res.statusMessage = "Not Found";
                 res.status(404).send();
@@ -132,9 +107,24 @@ export class WebDAVMemoryServer implements IEntityUpdate {
             let headers = new Map<string, string>(
                 Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
             );
+            let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
+            let userResource = this.storage.resolvePrincipalByUsername(req.path, username);
+
+            if (!userResource) { // no resource is associated with the logged in user
+                res.status(404).send();
+                return;
+            }
+
+            console.log("")
+            console.log("")
+            console.log("")
+            console.log("")
+            console.log("----  Headers: ", req.body, req.headers, req.path);
+
 
             let canonicalPath = this.resourcePathFromReqPath(req.path);
-            let resource = this.memoryStorage.getResource(new WebdavHref(canonicalPath));
+            let resourcePath = new WebdavHref(canonicalPath);
+            let resource = this.storage.getResource(resourcePath);
             let etags = headers.get('if-none-match');
 
             if (resource && etags) {
@@ -156,7 +146,40 @@ export class WebDAVMemoryServer implements IEntityUpdate {
 
             // create or replace resource
             let vcardText = req.body;
-            
+            let vcard = VCard3.fromString(vcardText);
+            if (!vcard) {
+                res.statusMessage = "Bad Request";
+                res.status(400).send();
+                return;
+            }
+
+            let parent = this.storage.findParent(resourcePath);
+
+            if (!parent) {
+                res.statusMessage = "Bad Request";
+                res.status(400).send();
+                return;
+            }
+
+            let uid = req.path.split("/").pop()!;
+            let path = new WebdavHref(req.path);
+            let changeTime = new Date().getTime();
+
+            if (this.storage.resourceExists(path.path)) {
+                this.storage.dropResource(path.path, changeTime);
+            }
+
+            this.storage.registerResource(new WebdavSContact(
+                uid,
+                path,
+                [WebdavSResourceType.RESOURCE],
+                vcard,
+                undefined,
+                changeTime
+            ));
+
+            console.log("REQ-------------", (req as any).rawBody, req.path);
+            console.log("RES------------- success");
 
             if (resource) {
                 res.statusMessage = "No Content";
@@ -208,7 +231,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
             Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
         );
         let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-        let userResource = this.memoryStorage.resolvePrincipalByUsername(username);
+        let userResource = this.storage.resolvePrincipalByUsername(req.path, username);
 
         if (!userResource) { // no resource is associated with the logged in user
             res.status(404).send();
@@ -246,7 +269,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
 
         if (userResource instanceof WebdavSPrincipal) {
             props.push(new WebdavPropertyValue(parentNS, "current-user-principal", userResource.resourceUri))
-            let activeACL = this.memoryStorage.evaluateEffectiveACLOnResource(resource, userResource);
+            let activeACL = this.storage.evaluateEffectiveACLOnResource(resource, userResource);
             props.push(new WebdavPropertyValue(new XmlNamespace(DAV_NAMESPACE), "current-user-privilege-set", new WebdavCurrentUserPrivilege(activeACL)))
         }
 
@@ -287,7 +310,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
     }
 
     resourcePathFromReqPath(path: string): string {
-        if (!this.memoryStorage.resourceExists(path) && !path.endsWith("/")) {
+        if (!this.storage.resourceExists(path) && !path.endsWith("/")) {
             path += "/";
         }
         return path;
@@ -303,7 +326,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
         nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
         let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
         let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
-        let resource = this.memoryStorage.getResource(new WebdavHref(resourcePathCanonical));
+        let resource = this.storage.getResource(new WebdavHref(resourcePathCanonical));
 
         if (!(resource instanceof WebdavSAddressBook)) {
             res.status(400).send();
@@ -316,7 +339,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
 
         for (const href of report.href) {
             if (href.belongsTo(resource.resourceUri)) {
-                let child = this.memoryStorage.getResource(href);
+                let child = this.storage.getResource(href);
                 if (!child) {
                     continue;
                 }
@@ -392,7 +415,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
         nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
         let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
         let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
-        let resource = this.memoryStorage.getResource(new WebdavHref(resourcePathCanonical));
+        let resource = this.storage.getResource(new WebdavHref(resourcePathCanonical));
 
         if (!(resource instanceof WebdavSAddressBook)) {
             res.status(400).send();
@@ -432,9 +455,9 @@ export class WebDAVMemoryServer implements IEntityUpdate {
         let responses: WebdavResponse[] = [];
         let currentSyncToken = resource.getSyncTokenUri();
 
-        let changesSinceToken = this.memoryStorage.getSynchronisationChangesAfter(resource, syncToken);
+        let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource, syncToken);
         for (let resourceAddedOrModifed of changesSinceToken.addedOrModified) {
-            let resource = this.memoryStorage.getResource(new WebdavHref(resourceAddedOrModifed));
+            let resource = this.storage.getResource(new WebdavHref(resourceAddedOrModifed));
             if (!resource) {
                 continue;
             }
@@ -532,7 +555,7 @@ export class WebDAVMemoryServer implements IEntityUpdate {
         nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
         let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
         let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
-        let resourceChilds = this.memoryStorage.getResourceChilds(new WebdavHref(resourcePathCanonical), propfindDepth);
+        let resourceChilds = this.storage.getResourceChilds(new WebdavHref(resourcePathCanonical), propfindDepth);
 
         if (resourceChilds.length == 0) {
             res.status(404).send();

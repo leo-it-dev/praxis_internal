@@ -1,5 +1,5 @@
-import { WebdavSResourceType } from "../storage_elements";
-import { CARDDAV_NAMESPACE, DAV_NAMESPACE, IWebdavSerializable, XmlNamespace } from "./webdav_xmlelements";
+import { WebdavSResourceType } from "../../../../../api_common/generic_types/vcard";
+import { CARDDAV_NAMESPACE, DAV_NAMESPACE, IWebdavSerializable } from "./webdav_xmlelements";
 
 /**
  * Name:   resourcetype

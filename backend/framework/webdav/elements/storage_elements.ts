@@ -1,14 +1,7 @@
+import { EWebdavUserPrivilege, WebdavSResourceType } from "../../../../api_common/generic_types/vcard";
 import { VCard3, VCard3AdrType, VCard3Tel } from "../vcard";
-import { CALENDAR_NAMESPACE, CARDDAV_NAMESPACE, DAV_NAMESPACE, EWebdavUserPrivilege, WebdavHref, WebdavPropertyValue, WebdavReport, WebdavReportType, WebdavSupportedReport, XmlNamespace } from "./xml/webdav_xmlelements";
+import { CALENDAR_NAMESPACE, CARDDAV_NAMESPACE, DAV_NAMESPACE, WebdavHref, WebdavPropertyValue, WebdavReport, WebdavReportType, WebdavSupportedReport, XmlNamespace } from "./xml/webdav_xmlelements";
 import crypto = require('crypto');
-
-export enum WebdavSResourceType {
-    COLLECTION,
-    RESOURCE,
-    PRINCIPAL,
-    ADDRESS_BOOK
-}
-
 
 /**
  * This class defines a dead property of a WEBDAV resource stored in our local storage.
@@ -26,9 +19,8 @@ export class WebdavSResource {
     constructor(
         public resourceUri: WebdavHref,
         public type: WebdavSResourceType[],
-        public properties: WebdavSProperty[] = [],
         public content: Uint8Array | undefined,
-        public acl: Map<WebdavSPrincipal, EWebdavUserPrivilege[]> | undefined
+        public acl: Map<WebdavHref, EWebdavUserPrivilege[]> | undefined
     ) {
 
     }
@@ -61,13 +53,12 @@ export class WebdavSResource {
 export class WebdavSPrincipal extends WebdavSResource {
     constructor(
         public resourceUri: WebdavHref,
-        public properties: WebdavSProperty[] = [],
         public content: Uint8Array | undefined,
         public principalUsername: string,
-        public principalpassword: string,
-        public acl: Map<WebdavSPrincipal, EWebdavUserPrivilege[]> | undefined
+        public principalPassword: string,
+        public acl: Map<WebdavHref, EWebdavUserPrivilege[]> | undefined
     ) {
-        super(resourceUri, [WebdavSResourceType.PRINCIPAL], properties, content, acl);
+        super(resourceUri, [WebdavSResourceType.PRINCIPAL], content, acl);
     }
 
     generateProperties(): WebdavPropertyValue[] {
@@ -82,32 +73,15 @@ export class WebdavSContact extends WebdavSResource {
         public uid: string,
         public resourceUri: WebdavHref,
         public type: WebdavSResourceType[],
-        public properties: WebdavSProperty[] = [],
-        public firstName: string,
-        public surName: string,
-        public telephones: VCard3Tel[],
-        public street: string,
-        public plz: string,
-        public place: string,
-        public changed: number,
-        public image: string | undefined,
-        public note: string | undefined,
-        public acl: Map<WebdavSPrincipal, EWebdavUserPrivilege[]> | undefined
+        public vcard: VCard3,
+        public acl: Map<WebdavHref, EWebdavUserPrivilege[]> | undefined,
+        public changed: number
     ) {
-        let vcard = new VCard3(firstName, surName, telephones, [
-            {
-                place: place,
-                plz: plz,
-                street: street,
-                type: [ VCard3AdrType.home ]
-            }
-        ], uid, image, note);
-
-        super(resourceUri, [WebdavSResourceType.PRINCIPAL], properties, new TextEncoder().encode(vcard.toString()), acl);
+        super(resourceUri, [WebdavSResourceType.PRINCIPAL], new TextEncoder().encode(vcard.toString()), acl);
     }
 
     generateProperties(): WebdavPropertyValue[] {
-        let displayname = this.firstName + " " + this.surName;
+        let displayname = this.vcard.firstName + " " + this.vcard.surName;
         if (displayname == " ") {
             displayname = "unknown"
         }
@@ -124,19 +98,18 @@ export class WebdavSContact extends WebdavSResource {
 
 export class WebdavSAddressBook extends WebdavSResource {
 
-    public syncToken: number = 0;
+    private syncToken: number = 0;
 
     constructor(
         public resourceUri: WebdavHref,
-        public properties: WebdavSProperty[] = [],
         public content: Uint8Array | undefined,
-        public acl: Map<WebdavSPrincipal, EWebdavUserPrivilege[]> | undefined,
+        public acl: Map<WebdavHref, EWebdavUserPrivilege[]> | undefined,
         public displayName: string
     ) {
         super(resourceUri, [
             WebdavSResourceType.COLLECTION,
             WebdavSResourceType.ADDRESS_BOOK
-        ], properties, content, acl)
+        ], content, acl)
     }
 
     generateProperties(): WebdavPropertyValue[] {
@@ -158,6 +131,10 @@ export class WebdavSAddressBook extends WebdavSResource {
             new WebdavPropertyValue(new XmlNamespace(DAV_NAMESPACE), "sync-token", encoder.encode(this.getSyncTokenUri().href)),
             new WebdavPropertyValue(new XmlNamespace(DAV_NAMESPACE), "displayname", encoder.encode(this.displayName)),
         ];
+    }
+
+    getSyncToken(): number {
+        return this.syncToken;
     }
 
     updateSyncToken(newToken: number) {

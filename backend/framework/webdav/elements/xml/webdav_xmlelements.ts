@@ -1,3 +1,4 @@
+import { EWebdavUserPrivilege } from "../../../../../api_common/generic_types/vcard";
 import { escapeXml, unescapeXml } from "../../../../utilities/xml";
 import { getWebdavServeDomain } from "../../webdav_memory_server";
 
@@ -670,35 +671,6 @@ export class WebdavPrecondValidSyncToken implements IWebdavSerializable {
         let [openTag, closeTag] = buildTag("valid-sync-token", new XmlNamespace(DAV_NAMESPACE), nsStore);
         return openTag + closeTag + "\r\n";
     }
-}
-
-
-/**
- * <!-- Privileges -- (Section 3)>
- * <!ELEMENT read EMPTY>
- * <!ELEMENT write EMPTY>
- * <!ELEMENT write-properties EMPTY>
- * <!ELEMENT write-content EMPTY>
- * <!ELEMENT unlock EMPTY>
- * <!ELEMENT read-acl EMPTY>
- * <!ELEMENT read-current-user-privilege-set EMPTY>
- * <!ELEMENT write-acl EMPTY>
- * <!ELEMENT bind EMPTY>
- * <!ELEMENT unbind EMPTY>
- * <!ELEMENT all EMPTY>
- */
-export enum EWebdavUserPrivilege {
-    READ = "read", 
-    WRITE = "write", 
-    WRITE_PROPERTIES = "write-properties", 
-    WRITE_CONTENT = "write-content",
-    UNLOCK = "unlock",
-    READ_ACL = "read-acl",
-    READ_CURRENT_USER_PRIVILEGE_SET = "read-current-user-privilege-set",
-    WRITE_ACL = "write-acl",
-    BIND = "bind",
-    UNBIND = "unbind",
-    ALL = "all"
 }
 
 /**

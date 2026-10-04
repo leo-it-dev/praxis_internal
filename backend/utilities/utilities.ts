@@ -11,6 +11,13 @@ const VCARD_TEXT_ESCAPE: Record<string,string> = {
     "\n" : "\\n"
 };
 
+const VCARD_TEXT_UNESCAPE: Record<string,string> = {
+    "\\\\" : "\\",
+    "\\," : ",",
+    "\\;" : ";",
+    "\\n" : "\n"
+};
+
 export function getSystemTimeZone() {
     return Intl.DateTimeFormat().resolvedOptions().timeZone;
 }
@@ -74,4 +81,8 @@ export function ensureIsList<T>(obj: T | T[]): T[] {
 
 export function escapeVcardText(text: string) {
     return text.replace(/(\\\\)|(,)|(;)|(\n)/g, m => VCARD_TEXT_ESCAPE[m] || m);
+}
+
+export function unescapeVcardText(text: string) {
+    return text.replace(/(\\\\\\\\)|(\\,)|(\\;)|(\\n)/g, m => VCARD_TEXT_UNESCAPE[m] || m);
 }

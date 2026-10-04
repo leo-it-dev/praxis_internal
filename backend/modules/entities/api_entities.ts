@@ -11,8 +11,7 @@ import { UserPermission } from "../../../api_common/permission_types";
 import { ApiModuleAuthorized } from "../../api_module";
 import { SqlUpdate } from "../../framework/sqlite_database";
 import { ReadOnlyEntityDatabase, WritableHydrationDatabase } from "./entity_database";
-import { DummyEntityDatabase, HitDrugEntityDatabase, IntranetSqliteBusinessEntityDatabase, IntranetSqliteCustomerEntityDatabase, IntranetSqliteDrugEntityDatabase, IntranetSqliteVcardEntityDatabase, MovetaBusinessEntityDatabase, MovetaCustomerEntityDatabase, MovetaDrugEntityDatabase } from "./entity_databases";
-import { Vcard } from "../../../api_common/generic_types/vcard";
+import { DummyEntityDatabase, HitDrugEntityDatabase, IntranetSqliteBusinessEntityDatabase, IntranetSqliteCustomerEntityDatabase, IntranetSqliteDrugEntityDatabase, MovetaBusinessEntityDatabase, MovetaCustomerEntityDatabase, MovetaDrugEntityDatabase } from "./entity_databases";
 const config = require('config');
 
 type Combine<
@@ -46,7 +45,6 @@ type EntityProviders = {
     business: EntityProvider<MovetaBusinessEntityDatabase, [IntranetSqliteBusinessEntityDatabase], Business>,
     drugs: EntityProvider<MovetaDrugEntityDatabase, [IntranetSqliteDrugEntityDatabase], Drug>,
     drugsExternal: EntityProvider<HitDrugEntityDatabase, [DummyEntityDatabase], Drug>,
-    vcards: EntityProvider<IntranetSqliteVcardEntityDatabase, [DummyEntityDatabase], Vcard>,
 };
 
 type DataSourceCombinationResult<
@@ -130,14 +128,6 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 },
                 entities: [],
                 deleted: []
-            },
-            vcards: {
-                sources: {
-                    primary: new IntranetSqliteVcardEntityDatabase(this.sqlite()),
-                    secondary: [new DummyEntityDatabase()]
-                },
-                entities: [],
-                deleted: []
             }
         };
     }
@@ -172,15 +162,6 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                    changed DATETIME, \
                    deleted DATETIME NOT NULL, \
                    markedErronous INTEGER NOT NULL \
-                );"
-        },
-        {
-            params: [],
-            update: "CREATE TABLE IF NOT EXISTS vcards (\
-                   uid CHAR(64) PRIMARY KEY, \
-                   vcard TEXT NOT NULL, \
-                   changed DATETIME NOT NULL, \
-                   deleted DATETIME NOT NULL \
                 );"
         },
         ]
@@ -324,7 +305,6 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             drugData.newlyDeletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.DRUG, c)));
             drugData.newlyAddedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityAdded(EntityType.DRUG, c)));
             await this.buildCombinedEntities("drugsExternal", this.entityProviders.drugsExternal, undefined);
-            await this.buildCombinedEntities("vcards", this.entityProviders.vcards, undefined);
         } catch (err) {
             this.logger().error(
                 "Error updating internal representation of databases! " +
@@ -575,25 +555,6 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         return entities;
     }
 
-    public async getVcardEntities(): Promise<Vcard[]> {
-        await this.entitiesLoadedPromise;
-        await this.updateEntityMutex.acquire();
-        let entities = this.entityProviders.vcards.entities;
-        this.updateEntityMutex.release();
-        return entities;
-    }
-    public async getDeletedVcardEntries(): Promise<DeletableChunk[]> {
-        await this.entitiesLoadedPromise;
-        await this.updateEntityMutex.acquire();
-        let entities = this.entityProviders.vcards.deleted;
-        this.updateEntityMutex.release();
-        return entities;
-    }
-
-
-
-
-
     public async addOrUpdateCustomerEntry(entity: Customer): Promise<Customer | undefined> {
         await this.entitiesLoadedPromise;
         return this.updateEntityMutex.runExclusive(async () => {
@@ -626,18 +587,6 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 cb.newlyAddedEntities.forEach(newE => obs.entityAdded(EntityType.DRUG, newE));
                 cb.newlyDeletedEntities.forEach(newE => obs.entityDeleted(EntityType.DRUG, newE));
                 obs.entityModified(EntityType.DRUG, entity);
-            });
-            return cb.entity;
-        });
-    }
-    public async addOrUpdateVcardEntry(entity: Vcard): Promise<Vcard | undefined> {
-        await this.entitiesLoadedPromise;
-        return this.updateEntityMutex.runExclusive(async () => {
-            let cb = await this.addOrStoreEntity(entity, this.entityProviders.vcards)
-            this.dataObservers.forEach(obs => {
-                cb.newlyAddedEntities.forEach(newE => obs.entityAdded(EntityType.VCARD, newE));
-                cb.newlyDeletedEntities.forEach(newE => obs.entityDeleted(EntityType.VCARD, newE));
-                obs.entityModified(EntityType.VCARD, entity);
             });
             return cb.entity;
         });

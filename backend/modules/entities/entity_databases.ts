@@ -1,10 +1,11 @@
 import { IntranetBusinessChunk, MovetaBusinessChunk } from "../../../api_common/generic_types/business";
-import { Chunk, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk } from "../../../api_common/generic_types/chunk";
+import { Chunk, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk, EntityType } from "../../../api_common/generic_types/chunk";
 import { IntranetCustomerChunk, MovetaCustomerChunk } from "../../../api_common/generic_types/customer";
 import { DrugVerifiedState, HitDrugChunk, IntranetDrugChunk, MovetaDrugChunk } from "../../../api_common/generic_types/drug";
-import { IntranetVcardChunk } from "../../../api_common/generic_types/vcard";
+import { EWebdavUserPrivilege, IntranetVcardChunk, WebdavSResourceType } from "../../../api_common/generic_types/vcard";
 import { readBusinessesFromMovetaDB, readCustomersFromMovetaDB, readReportableDrugListFromMovetaDB } from "../../framework/moveta/moveta_functions";
 import { SQLiteDB } from "../../framework/sqlite_database";
+import { WebdavHref } from "../../framework/webdav/elements/xml/webdav_xmlelements";
 import { readReportableDrugListFromHIT } from "../qs/hit_drug_crawler";
 import { ReadOnlyEntityDatabase, WritableHydrationDatabase } from "./entity_database";
 
@@ -322,73 +323,99 @@ export class DummyEntityDatabase extends WritableHydrationDatabase<"dummy", Dele
     }
 }
 
-export class IntranetSqliteVcardEntityDatabase extends WritableHydrationDatabase<"intranet", IntranetVcardChunk> {
-    readonly context = "intranet" as const;
-    readonly databaseName = "vcard" as const;
+// export class IntranetSqliteVcardEntityDatabase extends WritableHydrationDatabase<"intranet", IntranetVcardChunk> {
+//     readonly context = "intranet" as const;
+//     readonly databaseName = "vcard" as const;
 
-    constructor(private sqlite: SQLiteDB) {
-        super();
-    }
+//     constructor(private sqlite: SQLiteDB) {
+//         super();
+//     }
 
-    async readAll(commonId: string|undefined): Promise<IntranetVcardChunk[]> {
-        return new Promise<IntranetVcardChunk[]>(async (res, rej) => {
-            try {
-                let rows = commonId == undefined ? 
-                    await this.sqlite.sqlFetchAll("SELECT * FROM vcards;", []) : 
-                    await this.sqlite.sqlFetchAll("SELECT * FROM vcards WHERE uid=?;", [commonId]);
-                let vcardChunks: IntranetVcardChunk[] = rows.map(row => {
-                    return {
-                        commonId: (row as any)['uid'],
-                        changed: (row as any)['changed'],
-                        deleted: (row as any)['deleted'],
-                        vcard: (row as any)['vcard']
-                    }
-                });
-                res(vcardChunks);
-            } catch (err) {
-                rej(err);
-            }
-        });
-    }
+//     async readAll(commonId: string|undefined): Promise<IntranetVcardChunk[]> {
+//         return new Promise<IntranetVcardChunk[]>(async (res, rej) => {
+//             try {
+//                 function aclFromJson(json: any): Map<string, EWebdavUserPrivilege[]> {
+//                     let map = new Map<string, EWebdavUserPrivilege[]>();
+//                     for (let [principal, permissions] of Object.entries(json)) {
+//                         let permList = (permissions as Array<keyof typeof EWebdavUserPrivilege>).map(perm => EWebdavUserPrivilege[perm]);
+//                         map.set(principal, permList);
+//                     }
+//                     return map;
+//                 }
 
-    async addOrModify(chunk: IntranetVcardChunk): Promise<number> {
-        return new Promise<number>(async (res, rej) => {
-            try {
-                chunk.changed = new Date().getTime();
-                let deleted = 0;
-                await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId, chunk.changed, deleted, chunk.vcard],
-                    update: "INSERT OR REPLACE INTO vcards(uid, changed, deleted, vcards) VALUES (?, ?, ?, ?)"
-                });
-                let row = await this.sqlite.sqlFetchFirst("SELECT last_insert_rowid()", []) as any;
-                res(row["last_insert_rowid()"]);
-            } catch (err) {
-                rej(err);
-            }
-        });
-    }
+//                 let rows = commonId == undefined ? 
+//                     await this.sqlite.sqlFetchAll("SELECT * FROM vcards;", []) : 
+//                     await this.sqlite.sqlFetchAll("SELECT * FROM vcards WHERE uid=?;", [commonId]);
+//                 let vcardChunks: IntranetVcardChunk[] = rows.map(row => {
+//                     return {
+//                         commonId: (row as any)['uid'],
+//                         changed: (row as any)['changed'],
+//                         deleted: (row as any)['deleted'],
+//                         vcard: (row as any)['vcard'],
+//                         principalUsername: (row as any)['principalUsername'],
+//                         principalPassword: (row as any)['principalPassword'],
+//                         entityType: (((row as any)['entityType']).split(",") as (keyof typeof WebdavSResourceType)[]).map(p => WebdavSResourceType[p]),
+//                         acl: aclFromJson(JSON.parse((row as any)['acl'] as string)),
+//                         displayName: (row as any)['displayName'],
+//                         internalType: (row as any)['internalType']
+//                     }
+//                 });
+//                 res(vcardChunks);
+//             } catch (err) {
+//                 rej(err);
+//             }
+//         });
+//     }
 
-    async deleteChunk(chunk: IntranetVcardChunk): Promise<void> {
-        return new Promise<void>(async (res, rej) => {
-            try {
-                let deleted = new Date().getTime();
-                await this.sqlite.sqlUpdate({
-                    params: [deleted, chunk.commonId],
-                    update: "UPDATE vcards SET deleted=? WHERE uid=?;"
-                });
-                res();
-            } catch (err) {
-                rej(err);
-            }
-        });
-    }
+//     async addOrModify(chunk: IntranetVcardChunk): Promise<number> {
+//         return new Promise<number>(async (res, rej) => {
 
-    constructDefaultChunk(commonId: string) {
-        return {
-            commonId: commonId,
-            changed: new Date().getTime(),
-            deleted: DELETABLE_CHUNK_NOT_DELETED,
-            vcard: ""
-        }
-    }
-}
+//             function jsonFromAcl(acl: Map<string, EWebdavUserPrivilege[]>): string {
+//                 return JSON.stringify(acl);
+//             }
+
+//             try {
+//                 chunk.changed = new Date().getTime();
+//                 let deleted = 0;
+//                 await this.sqlite.sqlUpdate({
+//                     params: [chunk.commonId, chunk.changed, deleted, chunk.vcard, chunk.entityType.join(','), chunk.principalUsername, chunk.principalPassword, chunk.acl, chunk.displayName, chunk.internalType],
+//                     update: "INSERT OR REPLACE INTO vcards(uid, changed, deleted, vcard, entityType, principalUsername, principalPassword, displayName, internalType) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+//                 });
+//                 let row = await this.sqlite.sqlFetchFirst("SELECT last_insert_rowid()", []) as any;
+//                 res(row["last_insert_rowid()"]);
+//             } catch (err) {
+//                 rej(err);
+//             }
+//         });
+//     }
+
+//     async deleteChunk(chunk: IntranetVcardChunk): Promise<void> {
+//         return new Promise<void>(async (res, rej) => {
+//             try {
+//                 let deleted = new Date().getTime();
+//                 await this.sqlite.sqlUpdate({
+//                     params: [deleted, chunk.commonId],
+//                     update: "UPDATE vcards SET deleted=? WHERE uid=?;"
+//                 });
+//                 res();
+//             } catch (err) {
+//                 rej(err);
+//             }
+//         });
+//     }
+
+//     constructDefaultChunk(commonId: string) {
+//         return {
+//             commonId: commonId,
+//             changed: new Date().getTime(),
+//             deleted: DELETABLE_CHUNK_NOT_DELETED,
+//             vcard: "",
+//             entityType: [],
+//             principalUsername: "",
+//             principalPassword: "",
+//             acl: new Map(),
+//             displayName: "",
+//             internalType: ""
+//         }
+//     }
+// }
