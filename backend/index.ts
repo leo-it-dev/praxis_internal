@@ -325,7 +325,7 @@ async function startTestWebDAV() {
         },
         async entityModified(entityType, entity) {
             if (entityType == EntityType.CUSTOMER) {
-                let path = carddavResource.resource.resourceUri;
+                let path = new WebdavHref(carddavPathFromCommonId(entity.commonId));
                 let resource = storageController.getResource(path);
                 if (resource) {
                     await storageController.dropResource(resource, new Date().getTime());
