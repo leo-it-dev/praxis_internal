@@ -21,7 +21,7 @@ import { RepeatedTaskScheduler } from './framework/scheduled_events';
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './framework/webdav/elements/storage_elements';
 import { WebdavHref } from './framework/webdav/elements/xml/webdav_xmlelements';
 import { VCard3, VCard3AdrType, VCard3Tel, VCard3TelType } from './framework/webdav/vcard';
-import { WebDAVMemoryServer } from './framework/webdav/webdav_memory_server';
+import { WebDAVServer } from './framework/webdav/webdav_server';
 import { WebdavMemoryStorage } from './framework/webdav/webdav_memory_storage';
 import { getLogger } from './logger';
 import { ApiModuleAuth } from './modules/auth/api_auth';
@@ -191,12 +191,6 @@ async function startup() {
 async function startTestWebDAV() {
     let carddavApi = getApiModule(ApiModuleCarddav)!;
 
-    let storageController = new WebdavStorageController();
-    let memoryStore = new WebdavMemoryStorage();
-    let entityStore = new WebdavEntityStorage(carddavApi);
-    storageController.registerStorageBackend(new WebdavHref("/"), memoryStore);
-    storageController.registerStorageBackend(new WebdavHref("/ab/carddavwr/"), entityStore);
-
     function carddavPathFromCommonId(commonId: string) {
         return "/ab/carddav/" + commonId + ".vcf";
     }
@@ -227,57 +221,28 @@ async function startTestWebDAV() {
             telephones.push({ number: entity.fax, type: [VCard3TelType.fax] })
         }
 
-        let vcard = new VCard3(firstName, givenName + (entity.nonpaying ? "⚠️💸" : ""), telephones, [
+        if (entity.nonpaying) {
+            givenName += "⚠️💸";
+        }
+
+        let vcard = new VCard3(firstName, givenName, firstName + " " + givenName, telephones, [
             {
                 place: entity.place,
                 plz: entity.plz+"",
                 street: entity.street,
                 type: [ VCard3AdrType.home ]
             }
-        ], entity.commonId, entity.image, entity.memo);
+        ], entity.commonId, entity.image, entity.memo, undefined, undefined);
 
         return new WebdavSContact(entity.commonId, new WebdavHref(carddavPathFromCommonId(entity.commonId)), [WebdavSResourceType.RESOURCE], vcard, undefined, entity.changed)
     }
 
-    let phonePrincipal = new WebdavSPrincipal(
+    let phonePrincipalResource = new WebdavSPrincipal(
         new WebdavHref("/principals/crddv-mrror-phones/"),
         undefined,
         config.get("carddav-mirror.USERNAME"),
         config.get("carddav-mirror.PASSWORD"),
         undefined
-    );
-    let principalsResource = new WebdavSResource(
-        new WebdavHref("/principals/"),
-        [WebdavSResourceType.COLLECTION],
-        undefined,
-        undefined
-    );
-
-    let addressBookRoot = new WebdavSResource(
-        new WebdavHref("/ab/"),
-        [WebdavSResourceType.COLLECTION],
-        undefined,
-        new Map([
-            [phonePrincipal.resourceUri, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
-        ])
-    );
-
-    let carddavResource = new WebdavSAddressBook(
-        new WebdavHref("/ab/carddav/"),
-        undefined,
-        new Map([
-            [phonePrincipal.resourceUri, [EWebdavUserPrivilege.READ]]
-        ]),
-        "Pegasus-Mirror"
-    );
-
-    let carddavResourceWritable = new WebdavSAddressBook(
-        new WebdavHref("/ab/carddavwr/"),
-        undefined,
-        new Map([
-            [phonePrincipal.resourceUri, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
-        ]),
-        "Sonstiges"
     );
 
     let rootResource = new WebdavSResource(
@@ -285,43 +250,92 @@ async function startTestWebDAV() {
         [WebdavSResourceType.COLLECTION],
         undefined,
         new Map([
-            [phonePrincipal.resourceUri, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
+            [phonePrincipalResource.resourceUri, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
         ])
+    );
+
+    let writableAddressBookResource = new WebdavSAddressBook(
+        new WebdavHref("/ab/carddavwr/"),
+        undefined,
+        new Map([
+            [phonePrincipalResource.resourceUri, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
+        ]),
+        "Sonstiges"
     );
 
     let moduleEntities = getApiModule<ApiModuleEntities>(ApiModuleEntities);
     let resources = (await moduleEntities!.getCustomerEntries())?.map(entity => carddavContactFromEntity(entity));
     let deletedResources = (await moduleEntities!.getDeletedCustomerEntries());
 
-    storageController.registerResource(rootResource),
-    storageController.registerResource(addressBookRoot),
-    storageController.registerResource(principalsResource),
-    storageController.registerResource(carddavResource),
-    storageController.registerResource(carddavResourceWritable),
-    storageController.registerResource(phonePrincipal),
 
-    resources.forEach(resource => storageController.registerResource(resource));
-    deletedResources.forEach(delResource => storageController.registerDeletedCustomer(new WebdavHref(carddavPathFromCommonId(delResource.commonId)).path, delResource.deleted));
+    let storageController = new WebdavStorageController();
+    let memoryStore = new WebdavMemoryStorage(rootResource);
+    let entityStore = new WebdavEntityStorage(writableAddressBookResource, carddavApi);
+    storageController.registerStorageBackend(new WebdavHref("/"), memoryStore);
+    storageController.registerStorageBackend(new WebdavHref("/ab/carddavwr/"), entityStore);
+
+    let principals = await storageController.registerResource(memoryStore.rootElement, new WebdavSResource(
+        new WebdavHref("/principals/"),
+        [WebdavSResourceType.COLLECTION],
+        undefined,
+        undefined
+    ));
+    let phonePrincipal = await storageController.registerResource(principals, phonePrincipalResource);
+    let addressBookRoot = await storageController.registerResource(memoryStore.rootElement, new WebdavSResource(
+        new WebdavHref("/ab/"),
+        [WebdavSResourceType.COLLECTION],
+        undefined,
+        new Map([
+            [phonePrincipal.resource.resourceUri, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE]]
+        ])
+    ));
+    let carddavResource = await storageController.registerResource(addressBookRoot, new WebdavSAddressBook(
+        new WebdavHref("/ab/carddav/"),
+        undefined,
+        new Map([
+            [phonePrincipal.resource.resourceUri, [EWebdavUserPrivilege.READ]]
+        ]),
+        "Pegasus-Mirror"
+    ));
+    let carddavResourceWritable = await storageController.registerResource(addressBookRoot, writableAddressBookResource);
+
+    entityStore.initItems();
+
+    for (let resource of resources) {
+        await storageController.registerResource(carddavResource, resource);
+    }
+    for (let deleted of deletedResources) {
+        await storageController.registerDeletedCustomer(new WebdavHref(carddavPathFromCommonId(deleted.commonId)).path, deleted.deleted);
+    }
 
     moduleEntities?.registerDataObserver({
-        entityAdded(entityType, entity) {
+        async entityAdded(entityType, entity) {
             if (entityType == EntityType.CUSTOMER) {
-                storageController.registerResource(carddavContactFromEntity(entity as Customer));
+                await storageController.registerResource(carddavResource, carddavContactFromEntity(entity as Customer));
             }
         },
-        entityDeleted(entityType, entity) {
+        async entityDeleted(entityType, entity) {
             if (entityType == EntityType.CUSTOMER) {
-                storageController.dropResource(new WebdavHref(carddavPathFromCommonId(entity.commonId)).path, entity.deleted);
+                let path = new WebdavHref(carddavPathFromCommonId(entity.commonId));
+                let resource = storageController.getResource(path);
+                if (resource) {
+                    await storageController.dropResource(resource, entity.deleted);
+                }
             }
         },
-        entityModified(entityType, entity) {
+        async entityModified(entityType, entity) {
             if (entityType == EntityType.CUSTOMER) {
-                storageController.registerResource(carddavContactFromEntity(entity as Customer))
+                let path = carddavResource.resource.resourceUri;
+                let resource = storageController.getResource(path);
+                if (resource) {
+                    await storageController.dropResource(resource, new Date().getTime());
+                    await storageController.registerResource(carddavResource, carddavContactFromEntity(entity as Customer));
+                }
             }
         },
     });
 
-    new WebDAVMemoryServer(storageController);
+    new WebDAVServer(storageController);
 }
 
 startup();

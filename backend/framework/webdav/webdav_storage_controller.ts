@@ -1,10 +1,10 @@
 import { EWebdavUserPrivilege, WebdavSResourceType } from "../../../api_common/generic_types/vcard";
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from "./elements/storage_elements";
 import { WebdavHref, WebdavPropfindDepth } from "./elements/xml/webdav_xmlelements";
-import { WebdavStorageInterface } from "./webdav_storage_interface";
+import { WebdavStorageInterface, WebdavTreeElement } from "./webdav_storage_interface";
 
 export interface IWebdavStorageDirty {
-    markSyncTokenDirty(resource: WebdavSResource): void;
+    markSyncTokenDirty(resource: WebdavTreeElement): void;
 }
 
 export class WebdavStorageController implements IWebdavStorageDirty {
@@ -16,18 +16,25 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         backend.registerMarkDirtyCallback(this);
     }
 
-    private getResources(mountSearch: WebdavHref): Map<string, WebdavSResource> {
-        let resources = new Map();
-        for (let [path, store] of this.backendStorage.entries()) {
-            resources = new Map([...Array.from(resources.entries()), ...Array.from(store.resourcesList.entries())])
+    public traverse(tree: WebdavTreeElement, out: Map<string, WebdavTreeElement>, depth: WebdavPropfindDepth, currentDepth: number) {
+        out.set(tree.resource.resourceUri.path, tree);
+        if (depth == WebdavPropfindDepth.DINFINITY || (depth == WebdavPropfindDepth.D1 && currentDepth < 1)) {
+            for(let child of tree.childs) {
+                this.traverse(child, out, depth, currentDepth + 1);
+            }
         }
+    }
+
+    private getResources(mountSearch: WebdavHref): Map<string, WebdavTreeElement> {
+        let storage = this.getStorage(mountSearch);
+        let resources = new Map<string, WebdavTreeElement>();
+        this.traverse(storage.rootElement, resources, WebdavPropfindDepth.DINFINITY, 0);
         return resources;
     }
+
     private getDeletedContacts(mountSearch: WebdavHref): Map<string, number> {
-        let resources = new Map();
-        for (let [path, store] of this.backendStorage.entries()) {
-            resources = new Map([...Array.from(resources.entries()), ...Array.from(store.deletedResourcesList.entries())])
-        }
+        let storage = this.getStorage(mountSearch);
+        let resources = new Map([...Array.from(storage.deletedResourcesList.entries())])
         return resources;
     }
 
@@ -50,47 +57,56 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         throw new Error("No mounted store for requested path found: " + path.path);
     }
 
-    private updateSyncTokens(href: WebdavHref, syncToken: number) {
-        for (let resource of this.getResources(href).values()) {
-            if (resource instanceof WebdavSAddressBook && href.belongsTo(resource.resourceUri)) {
-                if (syncToken > resource.getSyncToken()) {
-                    resource.updateSyncToken(syncToken);
-                }
+    private updateSyncTokens(resource: WebdavTreeElement, syncToken: number) {
+        while(!(resource instanceof WebdavSAddressBook) && resource.parent) {
+            resource = resource.parent;
+        }
+        if (resource instanceof WebdavSAddressBook) {
+            if (syncToken > resource.getSyncToken()) {
+                resource.updateSyncToken(syncToken);
             }
         }
     }
 
-    private findNewestSyncNumber(treeTop: WebdavSResource) {
-        let resources = this.getResources(treeTop.resourceUri);
-        let deleted = this.getDeletedContacts(treeTop.resourceUri);
-
-        let newestChange = 0;
-        for (let resource of resources.values()) {
-            if (resource instanceof WebdavSContact && resource.resourceUri.belongsTo(treeTop.resourceUri)) {
-                newestChange = Math.max(newestChange, resource.changed);
-            }
+    private traverseChildsFindNewestChange(tree: WebdavTreeElement, newestChange: number): number {
+        for (let child of tree.childs) {
+            newestChange = Math.max(newestChange, this.traverseChildsFindNewestChange(child, newestChange));
         }
+        if (tree.resource instanceof WebdavSContact) {
+            newestChange = Math.max(newestChange, tree.resource.changed);
+        }
+        return newestChange;
+    }
+
+    private findNewestSyncNumber(treeTop: WebdavTreeElement) {
+        let newestChange = this.traverseChildsFindNewestChange(treeTop, 0);
 
         let newestDelete = 0;
-        for (let deleteStamp of deleted.values()) {
+        for (let deleteStamp of this.getDeletedContacts(treeTop.resource.resourceUri).values()) {
             newestDelete = Math.max(newestDelete, deleteStamp);
         }
         return Math.max(newestChange, newestDelete);
     }
-    
-    public registerResource(resource: WebdavSResource): boolean {
+
+    public async registerResource(parent: WebdavTreeElement, resource: WebdavSResource): Promise<WebdavTreeElement> {
         let storage = this.getStorage(resource.resourceUri);
- 
+
         if(resource.type.includes(WebdavSResourceType.COLLECTION) && !resource.resourceUri.href.endsWith("/")) {
             resource.resourceUri.href += "/";
         }
 
-        storage.registerResource(resource);
+        let treeElement: WebdavTreeElement = {
+            childs: [],
+            parent: parent,
+            resource: resource
+        };
+
+        await storage.registerResource(parent, treeElement);
 
         if (resource instanceof WebdavSContact) {
-            this.updateSyncTokens(resource.resourceUri, resource.changed);
+            this.updateSyncTokens(treeElement, resource.changed);
         }
-        return true;
+        return treeElement;
     }
 
     public registerDeletedCustomer(resource: string, deleted: number) {
@@ -98,7 +114,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         storage.registerDeletedCustomer(resource, deleted);
     }
 
-    public getResource(path: WebdavHref): WebdavSResource | undefined {
+    public getResource(path: WebdavHref): WebdavTreeElement | undefined {
         return this.getResources(path).get(path.path);
     }
 
@@ -106,62 +122,42 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         return this.getResources(new WebdavHref(path)).has(path);
     }
 
-    public isPrincipal(path: string): boolean {
-        return this.getResources(new WebdavHref(path)).get(path) instanceof WebdavSPrincipal;
-    }
-
-    public resolvePrincipalByUsername(mountPath: string, username: string): WebdavSPrincipal | undefined {
-        for(let [path, value] of this.getResources(new WebdavHref(mountPath)).entries()) {
-            if (value instanceof WebdavSPrincipal) {
-                if (value.principalUsername.toLowerCase() == username.toLowerCase()) {
-                    return value;
+    public resolvePrincipalByUsername(username: string): WebdavSPrincipal | undefined {
+        // search all storage locations for our principal.
+        for (let storage of this.backendStorage.values()) {
+            for(let [path, value] of this.getResources(storage.rootElement.resource.resourceUri).entries()) {
+                if (value.resource instanceof WebdavSPrincipal) {
+                    if (value.resource.principalUsername.toLowerCase() == username.toLowerCase()) {
+                        return value.resource;
+                    }
                 }
             }
         }
         return undefined;
     }
 
-    public async dropResource(path: string, deleted: number) {
-        let storage = this.getStorage(new WebdavHref(path));
-        let resource = this.getResources(new WebdavHref(path)).get(path);
-        if (resource) {
-            await storage.dropResource(path, deleted);
-            if (resource instanceof WebdavSContact) {
-                await storage.registerDeletedCustomer(path, deleted);
-            }
-            this.updateSyncTokens(resource.resourceUri, deleted);
+    public async dropResource(resource: WebdavTreeElement, deleted: number) {
+        let storage = this.getStorage(resource.resource.resourceUri);
+        await storage.dropResource(resource, deleted);
+        if (resource.resource instanceof WebdavSContact) {
+            await storage.registerDeletedCustomer(resource.resource.resourceUri.path, deleted);
         }
+        this.updateSyncTokens(resource, deleted);
     }
 
-    public getResourceChilds(path: WebdavHref, depth: WebdavPropfindDepth): WebdavSResource[] {
-        let resources = this.getResources(path);
-        if (depth == WebdavPropfindDepth.D0) {
-            let resource = this.getResource(path);
-            return resource ? [resource] : [];
-        }
-
-        let childs: WebdavSResource[] = [];
-        for(let resource of resources.values()) {
-            if ((depth == WebdavPropfindDepth.D1 && (resource.directChildOf(path) || resource.resourceUri.path == path.path)) || (depth == WebdavPropfindDepth.DINFINITY && resource.belongsTo(path))) {
-                childs.push(resource);
-            }
-        }
-        return childs;
-    }
-
-    public getSynchronisationChangesAfter(addressBook: WebdavSAddressBook, syncStamp: number): {addedOrModified: string[], deleted: string[]} {
+    public getSynchronisationChangesAfter(addressBook: WebdavSAddressBook, syncStamp: number): {addedOrModified: WebdavTreeElement[], deleted: string[]} {
         let resources = this.getResources(addressBook.resourceUri);
         let deletedContacts = this.getDeletedContacts(addressBook.resourceUri);
 
-        let addedOrModifed = [];
+        let addedOrModifed: WebdavTreeElement[] = [];
         let deleted = [];
-        for (let [uri, res] of resources.entries()) {
-            if (res.resourceUri.belongsTo(addressBook.resourceUri) && res instanceof WebdavSContact && res.changed > syncStamp) {
-                addedOrModifed.push(uri);
+        for (let [uri, tree] of resources.entries()) {
+            if (tree.resource instanceof WebdavSContact && tree.resource.changed > syncStamp) {
+                addedOrModifed.push(tree);
             }
         }
         for (let [uri, stamp] of deletedContacts.entries()) {
-            if (new WebdavHref(uri).belongsTo(addressBook.resourceUri) && stamp > syncStamp) {
+            if (stamp > syncStamp) {
                 deleted.push(uri);
             }
         }
@@ -169,27 +165,13 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         return { addedOrModified: addedOrModifed, deleted: deleted };
     }
 
-    public findParent(resource: WebdavHref): WebdavSResource|undefined {
-        let rPath = resource.path;
-        if (!rPath.endsWith("/")) rPath += "/";
-        
-        for (let parentResource of this.getResources(resource).values()) {
-            let pPath = parentResource.resourceUri.path;
-            if (!pPath.endsWith("/")) pPath += "/";
-            if (resource.belongsTo(new WebdavHref(pPath)) && rPath.split("/").length == pPath.split("/").length + 1) {
-                return parentResource;
-            }
-        }
-        return undefined;
-    }
-
-    public evaluateEffectiveACLOnResource(resource: WebdavSResource, principal: WebdavSPrincipal): EWebdavUserPrivilege[] {
+    public evaluateEffectiveACLOnResource(resource: WebdavTreeElement, principal: WebdavSPrincipal): EWebdavUserPrivilege[] {
         // TODO: This is a VERY basic implementation that get's our needs implemented.
         // Maybe implement more features in the future that actually comply with the RFC.
         // TODO: inheritance, deny, all privilege, group membership...
         // TODO: Restructure resources to be a tree structure. Then we could just traverse the tree upwards.
 
-        let currentResource: WebdavSResource | undefined = resource;
+        let currentResource: WebdavTreeElement | undefined = resource;
 
         let accumACL = [EWebdavUserPrivilege.READ, 
                         EWebdavUserPrivilege.WRITE, 
@@ -205,10 +187,10 @@ export class WebdavStorageController implements IWebdavStorageDirty {
 
         do {
             let currResourceACL: EWebdavUserPrivilege[] = [];
-            if (currentResource.acl) {
-                for (let ac of currentResource.acl) {
-                    if (ac[0].path == principal.resourceUri.path) {
-                        currResourceACL = ac[1];
+            if (currentResource.resource.acl) {
+                for (let [princPath, perm] of currentResource.resource.acl) {
+                    if (princPath.path == principal.resourceUri.path) {
+                        currResourceACL = perm;
                     }
                 }
             }
@@ -216,19 +198,19 @@ export class WebdavStorageController implements IWebdavStorageDirty {
                 accumACL = accumACL.filter(priv => currResourceACL.includes(priv))
             }
         }
-        while ((currentResource = this.findParent(currentResource.resourceUri)) != undefined);
+        while ((currentResource = currentResource.parent) != undefined);
 
         return accumACL;
     }
 
-    markSyncTokenDirty(resource: WebdavSResource): void {
-        let addressBook: WebdavSResource | undefined = resource;
-        while(addressBook && !(addressBook instanceof WebdavSAddressBook)) {
-            addressBook = this.findParent(addressBook.resourceUri);
+    markSyncTokenDirty(resource: WebdavTreeElement): void {
+        let addressBook: WebdavTreeElement | undefined = resource;
+        while(addressBook && !(addressBook.resource instanceof WebdavSAddressBook)) {
+            addressBook = addressBook.parent;
         }
         if (addressBook) {
             let newestChange = this.findNewestSyncNumber(addressBook);
-            (addressBook as WebdavSAddressBook).updateSyncToken(newestChange);
+            (addressBook.resource as WebdavSAddressBook).updateSyncToken(newestChange);
         }
     }
 }

@@ -44,18 +44,21 @@ export class VCard3 {
     constructor(
         public firstName: string,
         public surName: string,
+        public fullName: string,
         public tel: VCard3Tel[],
         public addr: VCard3Adr[],
         public uid: string,
         public photoB64: string | undefined,
         public note: string | undefined,
+        public prodid: string | undefined,
+        public org: string | undefined
     ) {}
 
     public toString(): string {
         let vcard = "BEGIN:VCARD\r\n\
 VERSION:3.0\r\n\
 N:" + this.surName + ";" + this.firstName + ";;;\r\n\
-FN:" + this.firstName + " " + this.surName + "\r\n";
+FN:" + this.fullName + "\r\n";
 
         for (let tel of this.tel) {
             let typeConcat = tel.type.join(',');
@@ -73,6 +76,14 @@ FN:" + this.firstName + " " + this.surName + "\r\n";
             let imageFormat = this.photoB64.split("data:image/")[1].split(";base64,")[0].toUpperCase();
             let imageBase64 = this.photoB64.split(";base64,")[1];
             vcard += "PHOTO;TYPE=" + imageFormat + ";ENCODING=b:" + imageBase64 + "\r\n";
+        }
+
+        if (this.prodid) {
+            vcard += "PRODID:" + escapeVcardText(this.prodid) + "\r\n"
+        }
+
+        if (this.org) {
+            vcard += "ORG:" + this.org + "\r\n"
         }
 
         if (this.note) {
@@ -94,8 +105,18 @@ FN:" + this.firstName + " " + this.surName + "\r\n";
         let uid: string = "";
         let photoB64: string | undefined = undefined;
         let note: string = "";
+        let prodid = undefined;
+        let fullName = "";
+        let org = undefined;
+        let lines = vcard.split("\r\n");
 
-        for (let line of vcard.split("\r\n")) {
+        for (let i = 0; i < lines.length; i++) {
+            let line = lines[i];
+            while (i < lines.length - 1 && lines[i+1].startsWith(" ")) {
+                let nextLine = lines[++i].match(/ +(.*)/)![1]
+                line += nextLine;
+            }
+
             if (line.startsWith("VERSION:") && line.split("VERSION:")[1] != "3.0") {
                 return undefined;
             }
@@ -105,12 +126,17 @@ FN:" + this.firstName + " " + this.surName + "\r\n";
                 firstName = match[2];
                 surName = match[1];
             }
+            if (line.startsWith("FN:")) {
+                fullName = line.split("FN:")[1];
+            }
             if (line.startsWith("TEL;")) {
-                let match = line.match(/TEL;TYPE=([a-zA-Z]+):(.*)/)
+                let number = line.split(":")[1];
+                let match = line.split(":")[0].toLowerCase().match(/(type=[^;]+)/g)
                 if (!match) return undefined;
+                let telTypes = match.map(m => m.split("type=")[1]);
                 tel.push({
-                    number: match[2],
-                    type: (match[1].split(",") as (keyof typeof VCard3TelType)[]).map(e => VCard3TelType[e])
+                    number: number,
+                    type: (telTypes as (keyof typeof VCard3TelType)[]).map(e => VCard3TelType[e])
                 });
             }
             if (line.startsWith("ADR;")) {
@@ -126,10 +152,19 @@ FN:" + this.firstName + " " + this.surName + "\r\n";
             if (line.startsWith("UID:")) {
                 uid = line.split("UID:")[1];
             }
-            if (line.startsWith("PHOTO:")) {
-                let match = line.match(/PHOTO;TYPE=([a-zA-Z]+);ENCODING=b:(.*)/)
-                if (!match) return undefined;
-                photoB64 = "data:image/" + match[1] + ";base64," + match[2];
+            if (line.startsWith("ORG:")) {
+                org = line.split("ORG:")[1];
+            }
+            if (line.startsWith("PRODID:")) {
+                prodid = unescapeVcardText(line.split("PRODID:")[1]);
+            }
+            if (line.startsWith("PHOTO")) {
+                let value = line.split(":")[1];
+                let conf = line.split(":")[0];
+                let type = conf.match(/TYPE=([a-zA-Z]+)/)?.[1];
+                let abcrop = conf.match(/X-ABCROP-RECTANGLE=([^;:]+)/);
+                console.log(abcrop);
+                photoB64 = "data:image/" + type + ";base64," + value;
             }
             if (line.startsWith("NOTE:")) {
                 let match = line.match(/NOTE;(.*)/)
@@ -138,7 +173,7 @@ FN:" + this.firstName + " " + this.surName + "\r\n";
             }
         }
 
-        let vcardOut = new VCard3(firstName, surName, tel, addr, uid, photoB64, note);
+        let vcardOut = new VCard3(firstName, surName, fullName, tel, addr, uid, photoB64, note, prodid, org);
         return vcardOut;
     }
 }

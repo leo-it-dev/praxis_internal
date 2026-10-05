@@ -1,33 +1,49 @@
 import { WebdavSContact, WebdavSResource } from "./elements/storage_elements";
 import { IWebdavStorageDirty } from "./webdav_storage_controller";
-import { WebdavStorageInterface } from "./webdav_storage_interface";
+import { WebdavStorageInterface, WebdavTreeElement } from "./webdav_storage_interface";
 
 export class WebdavMemoryStorage implements WebdavStorageInterface {
 
-    private resources: Map<string, WebdavSResource> = new Map();
+    private treeRoot: WebdavTreeElement;
     private deletedContacts: Map<string, number> = new Map();
+    private storageInterface: IWebdavStorageDirty | undefined = undefined;
+
+    constructor(private root: WebdavSResource) {
+        this.treeRoot = {
+            childs: [],
+            parent: undefined,
+            resource: root
+        }
+    }
 
     get deletedResourcesList(): Map<string, number> {
         return this.deletedContacts;
     }
-    get resourcesList(): Map<string, WebdavSResource> {
-        return this.resources;
+    get rootElement(): WebdavTreeElement {
+        return this.treeRoot;
     }
     registerDeletedCustomer(resource: string, deleted: number): Promise<void> {
         this.deletedContacts.set(resource, deleted);
         return Promise.resolve();
     }
-    registerResource(resource: WebdavSResource): Promise<void> {
-        if (resource instanceof WebdavSContact && this.deletedContacts.has(resource.resourceUri.path)) {
-            this.deletedContacts.delete(resource.resourceUri.path);
+    registerResource(parent: WebdavTreeElement, child: WebdavTreeElement): Promise<void> {
+        if (child instanceof WebdavSContact && this.deletedContacts.has(child.resourceUri.path)) {
+            this.deletedContacts.delete(child.resourceUri.path);
         }
-        this.resources.set(resource.resourceUri.path, resource);
+        parent.childs.push(child);
+        this.storageInterface?.markSyncTokenDirty(child);
         return Promise.resolve();
     }
-    dropResource(resourcePath: string, deletedTime: number): Promise<void> {
-        this.resources.delete(resourcePath);
+    dropResource(resource: WebdavTreeElement, deletedTime: number): Promise<void> {
+        if (!resource.parent) {
+            return Promise.reject();
+        }
+        resource.parent.childs = resource.parent?.childs.filter(c => c.resource.resourceUri.path != resource.resource.resourceUri.path);
+        this.storageInterface?.markSyncTokenDirty(resource);
         return Promise.resolve();
     }
     
-    registerMarkDirtyCallback(callback: IWebdavStorageDirty): void {} // unused as this storage is completely stored by the storage controller, no external changes possible
+    registerMarkDirtyCallback(callback: IWebdavStorageDirty): void {
+        this.storageInterface = callback;
+    }
 }

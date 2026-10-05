@@ -1,16 +1,14 @@
-import { CombinedEntity, DeletableChunk, EntityType } from "../../../api_common/generic_types/chunk";
 import { EWebdavUserPrivilege, Vcard } from "../../../api_common/generic_types/vcard";
 import { ApiModuleCarddav } from "../../modules/carddav/api_carddav";
-import { ApiModuleEntities, IEntityUpdate } from "../../modules/entities/api_entities";
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from "./elements/storage_elements";
 import { WebdavHref } from "./elements/xml/webdav_xmlelements";
 import { VCard3 } from "./vcard";
 import { IWebdavStorageDirty } from "./webdav_storage_controller";
-import { WebdavStorageInterface } from "./webdav_storage_interface";
+import { WebdavStorageInterface, WebdavTreeElement } from "./webdav_storage_interface";
 
 export class WebdavEntityStorage implements WebdavStorageInterface {
 
-    private resources: Map<string, WebdavSResource> = new Map();
+    private treeRoot: WebdavTreeElement;
     private deletedContacts: Map<string, number> = new Map();
     private storageInterface: IWebdavStorageDirty | undefined = undefined;
 
@@ -119,34 +117,83 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
         throw new Error("Trying to convert from storage backend to webdav resource but entity types have no known conversion!: " + type.join(','));
     }
 
-    constructor(private entityStorage: ApiModuleCarddav) {
+    private findTreeElement(path: string): WebdavTreeElement | undefined {
+        if (this.treeRoot.resource.resourceUri.path == path) {
+            return this.treeRoot;
+        }
+        let pathAccum = this.treeRoot.resource.resourceUri.path;
+        let currentEntity = this.treeRoot;
+        for (let pathPart of path.substring(this.treeRoot.resource.resourceUri.path.length, path.length).split("/")) {
+            let child = currentEntity.childs.find(c => c.resource.resourceUri.path == pathAccum);
+            if (!child) {
+                return undefined;
+            }
+            currentEntity = child;
+            pathAccum += pathPart + "/";
+        }
+        return currentEntity;
+    }
+
+    constructor(private root: WebdavSResource, private entityStorage: ApiModuleCarddav) {
+        this.treeRoot = {
+            childs: [],
+            parent: undefined,
+            resource: root
+        }
+    }
+
+    initItems(): void {
         let entities = this.entityStorage.getVcardList();
-        let deleted = this.entityStorage.getDeletedList();
-        this.resources = new Map<string, WebdavSResource>();
-        this.deletedContacts = new Map<string, number>();
-        for (let entity of entities) {
+        entities.sort((e1, e2) => { // sort in ascending depth -> depth0 (1 element) -> depth1 (x elements) -> depth2 (y elements)
+            let c1 = e1.commonId.endsWith("/") ? e1.commonId : e1.commonId + "/";
+            let c2 = e2.commonId.endsWith("/") ? e2.commonId : e2.commonId + "/";
+            let depth1 = c1.split("/").length;
+            let depth2 = c2.split("/").length;
+            return depth1 - depth2;
+        });
+
+        for (let entity of entities) { // now progressivly build our tree
+            if (entity.commonId == this.treeRoot.resource.resourceUri.path) {
+                continue;
+            }
+
+            let entityPath = entity.commonId.endsWith("/") ? entity.commonId : entity.commonId + "/";
+            let entityPathParts = entityPath.split("/");
+            let parentPath = entityPathParts.slice(0, entityPathParts.length - 2).join("/") + "/";
+            let parentEntity = this.findTreeElement(parentPath);
+
             let resource = this.webdavResourceFromEntity(entity);
-            if (resource) {
-                this.resources.set(entity.commonId, resource);
+            if (resource && parentEntity) {
+                let treeEl: WebdavTreeElement = {
+                    childs: [],
+                    parent: parentEntity,
+                    resource: resource
+                }
+                parentEntity.childs.push(treeEl);
             } else {
                 throw new Error("Error building webdav resource from vcard entity: " + entity.commonId + "!");
             }
         }
-        this.deletedContacts = deleted;
+        this.deletedContacts = this.entityStorage.getDeletedList();
+        this.storageInterface?.markSyncTokenDirty(this.treeRoot);
     }
 
     get deletedResourcesList(): Map<string, number> {
         return this.deletedContacts;
     }
-    get resourcesList(): Map<string, WebdavSResource> {
-        return this.resources;
+    get rootElement(): WebdavTreeElement {
+        return this.treeRoot;
     }
 
-    async registerResource(resource: WebdavSResource): Promise<void> {
-        let entity = this.entityFromWebdavResource(resource);
+    async registerResource(parent: WebdavTreeElement, child: WebdavTreeElement): Promise<void> {
+        let entity = this.entityFromWebdavResource(child.resource);
         await this.entityStorage.addOrModifyContact(entity);
-        this.resources.set(entity.commonId, resource);
-        this.storageInterface?.markSyncTokenDirty(resource);
+        if (child.resource instanceof WebdavSContact && this.deletedContacts.has(child.resource.resourceUri.path)) {
+            this.deletedContacts.delete(child.resource.resourceUri.path);
+        }
+        parent.childs.push(child);
+        this.storageInterface?.markSyncTokenDirty(child);
+        return Promise.resolve();
     }
 
     async registerDeletedCustomer(commonId: string, deleted: number): Promise<void> {
@@ -154,14 +201,14 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
         // We handle our list of deleted contacts internally through our database, therefore no external service should call this.
     }
 
-    async dropResource(resourcePath: string, deleted: number): Promise<void> {
-        let resource = this.resources.get(resourcePath);
-        if (resource) {
-            await this.entityStorage.deleteContact(resourcePath, deleted);
-            this.resources.delete(resourcePath)
-            this.deletedContacts.set(resourcePath, deleted);
-            this.storageInterface?.markSyncTokenDirty(resource);
+    async dropResource(resource: WebdavTreeElement, deletedTime: number): Promise<void> {
+        await this.entityStorage.deleteContact(resource.resource.resourceUri.path, deletedTime);
+        if (!resource.parent) {
+            return Promise.reject();
         }
+        resource.parent.childs = resource.parent?.childs.filter(child => child.resource.resourceUri.path != resource.resource.resourceUri.path);
+        this.deletedContacts.set(resource.resource.resourceUri.path, deletedTime);
+        this.storageInterface?.markSyncTokenDirty(resource);
     }
 
     registerMarkDirtyCallback(callback: IWebdavStorageDirty): void {

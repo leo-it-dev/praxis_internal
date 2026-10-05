@@ -12,6 +12,7 @@ import { WebdavResourceType } from './elements/xml/webdav_properties';
 import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavCurrentUserPrivilege, WebdavError, WebdavHref, WebdavMultiStatus, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
 import { VCard3 } from './vcard';
 import { WebdavStorageController } from './webdav_storage_controller';
+import { WebdavTreeElement } from './webdav_storage_interface';
 
 let logger = getLogger('webdav-memory-server');
 const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
@@ -20,7 +21,7 @@ export function getWebdavServeDomain() {
     return getServeDomain() + ":" + WEBDAV_SERVER_PORT;
 }
 
-export class WebDAVMemoryServer {
+export class WebDAVServer {
 
     private app?: express.Express;
     private storage: WebdavStorageController;
@@ -52,7 +53,7 @@ export class WebDAVMemoryServer {
                 normalizeTags: false
             }).bind(this)(req, res, next);
         } else if (req.headers['content-type']?.includes("/vcard")) {
-            express.text({ type: "*/*" }).bind(this)(req, res, next);
+            express.text({ type: "*/*", limit: '100mb' }).bind(this)(req, res, next);
         } else {
             next();
         }
@@ -61,19 +62,19 @@ export class WebDAVMemoryServer {
     handleOptionsRequest(req: express.Request, res: express.Response, next: () => void) {
         if (req.method == "OPTIONS") {
             let resourcePath = this.resourcePathFromReqPath(req.path);
-            let resourceChilds = this.storage.getResourceChilds(new WebdavHref(resourcePath), WebdavPropfindDepth.D0);
-            if (resourceChilds.length == 1 && resourceChilds[0] instanceof WebdavSAddressBook) {
+            let resourceChilds = new Map<string, WebdavTreeElement>();
+            let element = this.storage.getResource(new WebdavHref(resourcePath));
+            if(element && element.resource instanceof WebdavSAddressBook) {
                 res.setHeader("DAV", "1, 2, 3, addressbook");
                 res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
                                         "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
-                console.log("REQ Options", (req as any).rawBody, req.path, resourceChilds[0]);
+                console.log("REQ Options", (req as any).rawBody, req.path, element);
             } else {
                 res.setHeader("DAV", "1, 2, 3, addressbook");
                 res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
                                         "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
                 console.log("REQ Options", (req as any).rawBody, req.path);
             }
-
             res.status(200).send();
         } else {
             next();
@@ -83,14 +84,14 @@ export class WebDAVMemoryServer {
     handleGetRequest(req: express.Request, res: express.Response, next: () => void) {
         if (req.method == "GET") {
             let resourcePath = this.resourcePathFromReqPath(req.path);
-            let resource = this.storage.getResource(new WebdavHref(resourcePath));
-            if (!resource || !resource.content) {
+            let tree = this.storage.getResource(new WebdavHref(resourcePath));
+            if (!tree || !tree.resource.content) {
                 res.statusMessage = "Not Found";
                 res.status(404).send();
                 return;
             } else {
-                let body = resource.contentToString();
-                res.setHeader("ETag", '"' + resource.getEtag() + '"');
+                let body = tree.resource.contentToString();
+                res.setHeader("ETag", '"' + tree.resource.getEtag() + '"');
                 res.setHeader("Content-Type", "text/vcard; charset=\"utf-8\"")
                 res.setHeader("Content-Length", body.length)
                 res.status(200).send(
@@ -108,7 +109,7 @@ export class WebDAVMemoryServer {
                 Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
             );
             let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-            let userResource = this.storage.resolvePrincipalByUsername(req.path, username);
+            let userResource = this.storage.resolvePrincipalByUsername(username);
 
             if (!userResource) { // no resource is associated with the logged in user
                 res.status(404).send();
@@ -123,22 +124,23 @@ export class WebDAVMemoryServer {
 
             let canonicalPath = this.resourcePathFromReqPath(req.path);
             let resourcePath = new WebdavHref(canonicalPath);
-            let resource = this.storage.getResource(resourcePath);
+            let tree = this.storage.getResource(resourcePath);
 
-            if (!resource) {
+            if (!tree) {
                 res.statusMessage = "Not Found";
                 res.status(404).send();
                 return;
             }
 
             let deleted = new Date().getTime();
-            if (resource.type.includes(WebdavSResourceType.COLLECTION)) {
-                let childs = this.storage.getResourceChilds(resourcePath, WebdavPropfindDepth.DINFINITY);
-                for (let child of childs) {
-                    this.storage.dropResource(child.resourceUri.path, deleted);
+            if (tree.resource.type.includes(WebdavSResourceType.COLLECTION)) {
+                let childs = new Map<string, WebdavTreeElement>();
+                this.storage.traverse(tree, childs, WebdavPropfindDepth.DINFINITY, 0);
+                for (let child of childs.values()) {
+                    this.storage.dropResource(child, deleted);
                 }
             } else {
-                await this.storage.dropResource(resourcePath.path, deleted);
+                await this.storage.dropResource(tree, deleted);
             }
 
             res.statusMessage = "No Content";
@@ -151,13 +153,13 @@ export class WebDAVMemoryServer {
         }
     }
 
-    handlePutRequest(req: express.Request, res: express.Response, next: () => void) {
+    async handlePutRequest(req: express.Request, res: express.Response, next: () => void) {
         if (req.method == "PUT") {
             let headers = new Map<string, string>(
                 Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
             );
             let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-            let userResource = this.storage.resolvePrincipalByUsername(req.path, username);
+            let userResource = this.storage.resolvePrincipalByUsername(username);
 
             if (!userResource) { // no resource is associated with the logged in user
                 res.status(404).send();
@@ -173,10 +175,10 @@ export class WebDAVMemoryServer {
 
             let canonicalPath = this.resourcePathFromReqPath(req.path);
             let resourcePath = new WebdavHref(canonicalPath);
-            let resource = this.storage.getResource(resourcePath);
+            let tree = this.storage.getResource(resourcePath);
             let etags = headers.get('if-none-match');
 
-            if (resource && etags) {
+            if (tree && etags) {
                 if (etags == "*") {
                     res.statusMessage = "Precondition Failed";
                     res.status(412).send();
@@ -184,7 +186,7 @@ export class WebDAVMemoryServer {
                 }
 
                 let compareEtags = etags.split(",").map(e => e.split("\"")[1]);
-                let currentEtag = resource.getEtag();
+                let currentEtag = tree.resource.getEtag();
 
                 if (compareEtags.includes(currentEtag)) {
                     res.statusMessage = "Precondition Failed";
@@ -202,25 +204,24 @@ export class WebDAVMemoryServer {
                 return;
             }
 
-            let parent = this.storage.findParent(resourcePath);
+            let parentTree = this.storage.getResource(resourcePath.parent());
 
-            if (!parent) {
+            if (!parentTree) {
                 res.statusMessage = "Bad Request";
                 res.status(400).send();
                 return;
             }
 
             let uid = req.path.split("/").pop()!;
-            let path = new WebdavHref(req.path);
             let changeTime = new Date().getTime();
 
-            if (this.storage.resourceExists(path.path)) {
-                this.storage.dropResource(path.path, changeTime);
+            if (tree) {
+                await this.storage.dropResource(tree, changeTime);
             }
 
-            this.storage.registerResource(new WebdavSContact(
+            await this.storage.registerResource(parentTree, new WebdavSContact(
                 uid,
-                path,
+                resourcePath,
                 [WebdavSResourceType.RESOURCE],
                 vcard,
                 undefined,
@@ -230,7 +231,7 @@ export class WebDAVMemoryServer {
             console.log("REQ-------------", (req as any).rawBody, req.path);
             console.log("RES------------- success");
 
-            if (resource) {
+            if (tree) {
                 res.statusMessage = "No Content";
                 res.status(204).send();
             } else {
@@ -280,7 +281,7 @@ export class WebDAVMemoryServer {
             Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
         );
         let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-        let userResource = this.storage.resolvePrincipalByUsername(req.path, username);
+        let userResource = this.storage.resolvePrincipalByUsername(username);
 
         if (!userResource) { // no resource is associated with the logged in user
             res.status(404).send();
@@ -311,13 +312,21 @@ export class WebDAVMemoryServer {
         next();
     }
 
-    generateLiveProperties(userResource: WebdavSResource, parentNS: XmlNamespace, resource: WebdavSResource): WebdavPropertyValue[] {
+    generateLivePropertiesUserSpecific(userResource: WebdavSResource, parentNS: XmlNamespace): WebdavPropertyValue[] {
+        let props: WebdavPropertyValue[] = [];
+        if (userResource instanceof WebdavSPrincipal) {
+            props.push(new WebdavPropertyValue(parentNS, "current-user-principal", userResource.resourceUri))
+        }
+        props.push(new WebdavPropertyValue(new XmlNamespace(CARDDAV_NAMESPACE), "addressbook-home-set", new WebdavHref("/ab/")))
+        return props;
+    }
+
+    generateLiveProperties(userResource: WebdavSResource, parentNS: XmlNamespace, resource: WebdavTreeElement): WebdavPropertyValue[] {
         let props: WebdavPropertyValue[] = [
-            new WebdavPropertyValue(parentNS, "resourcetype", new WebdavResourceType(resource.type)),
+            new WebdavPropertyValue(parentNS, "resourcetype", new WebdavResourceType(resource.resource.type)),
         ];
 
         if (userResource instanceof WebdavSPrincipal) {
-            props.push(new WebdavPropertyValue(parentNS, "current-user-principal", userResource.resourceUri))
             let activeACL = this.storage.evaluateEffectiveACLOnResource(resource, userResource);
             props.push(new WebdavPropertyValue(new XmlNamespace(DAV_NAMESPACE), "current-user-privilege-set", new WebdavCurrentUserPrivilege(activeACL)))
         }
@@ -325,9 +334,6 @@ export class WebDAVMemoryServer {
         if (resource instanceof WebdavSPrincipal) {
             props.push(new WebdavPropertyValue(parentNS, "principal-URL", resource.resourceUri))
         }
-
-        props.push(new WebdavPropertyValue(new XmlNamespace(CARDDAV_NAMESPACE), "addressbook-home-set", new WebdavHref("/ab/")))
-
         return props;
     }
 
@@ -377,7 +383,7 @@ export class WebDAVMemoryServer {
         let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
         let resource = this.storage.getResource(new WebdavHref(resourcePathCanonical));
 
-        if (!(resource instanceof WebdavSAddressBook)) {
+        if (!resource || !(resource.resource instanceof WebdavSAddressBook)) {
             res.status(400).send();
             return;
         }
@@ -386,15 +392,16 @@ export class WebDAVMemoryServer {
 
         let responses: WebdavResponse[] = [];
 
+        let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
         for (const href of report.href) {
-            if (href.belongsTo(resource.resourceUri)) {
+            if (href.belongsTo(resource.resource.resourceUri)) {
                 let child = this.storage.getResource(href);
                 if (!child) {
                     continue;
                 }
 
-                let liveProps = this.generateLiveProperties(userResource, rootNamespace, child);
-                let specificProps = child.generateProperties();
+                let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, child)];
+                let specificProps = child.resource.generateProperties();
                 let deadProperties: WebdavPropertyValue[] = [];
 
                 let allProperties = [...liveProps, ...specificProps, ...deadProperties];
@@ -423,7 +430,7 @@ export class WebDAVMemoryServer {
                 }
 
                 let response = new WebdavResponse(
-                    [child.resourceUri],
+                    [child.resource.resourceUri],
                     undefined, // error
                     undefined, // response description
                     undefined, // location
@@ -467,7 +474,7 @@ export class WebDAVMemoryServer {
         let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
         let resource = this.storage.getResource(new WebdavHref(resourcePathCanonical));
 
-        if (!(resource instanceof WebdavSAddressBook)) {
+        if (!resource || !(resource.resource instanceof WebdavSAddressBook)) {
             res.status(400).send();
             return;
         }
@@ -503,29 +510,22 @@ export class WebDAVMemoryServer {
         }
         
         let responses: WebdavResponse[] = [];
-        let currentSyncToken = resource.getSyncTokenUri();
+        let currentSyncToken = resource.resource.getSyncTokenUri();
 
-        let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource, syncToken);
+        let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource.resource, syncToken);
 
-        console.log("SYNC-DUR PN: ", (new Date().getTime() - start)/1000 + "s");
+        let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
 
         for (let resourceAddedOrModifed of changesSinceToken.addedOrModified) {
-            let resource = this.storage.getResource(new WebdavHref(resourceAddedOrModifed));
-            if (!resource) {
-                continue;
-            }
-
-            let liveProps = this.generateLiveProperties(userResource, rootNamespace, resource);
-            let specificProps = resource.generateProperties();
+            let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, resourceAddedOrModifed)];
+            let specificProps = resourceAddedOrModifed.resource.generateProperties();
             let deadProperties: WebdavPropertyValue[] = [];
 
             let allProperties = [...liveProps, ...specificProps, ...deadProperties];
             allProperties = allProperties.filter(
                 prop => this.propertyRequested(prop.propertyName, WebdavPropRequestType.PROP, report.prop!)
             );
-
             let propfindPropsNotFound = this.propertiesNotFound(WebdavPropRequestType.PROP, report.prop!, allProperties);
-
             let propStats: WebdavPropStat[] = [];
 
             let successfullPropStat = new WebdavPropStat(
@@ -543,9 +543,8 @@ export class WebDAVMemoryServer {
                 );
                 propStats.push(notFoundPropStat);
             }
-
             let response = new WebdavResponse(
-                [resource.resourceUri],
+                [resourceAddedOrModifed.resource.resourceUri],
                 undefined, // error
                 undefined, // response description
                 undefined, // location
@@ -554,8 +553,6 @@ export class WebDAVMemoryServer {
             );
             responses.push(response);
         }
-
-        console.log("SYNC-DUR PD: ", (new Date().getTime() - start)/1000 + "s");
 
         // we do NOT want to omit 404's for deleted elements even if prefer: return=minimal is set.
         // the client needs to know about deleted elements.
@@ -584,14 +581,11 @@ export class WebDAVMemoryServer {
         )
 
         let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
-        console.log("SYNC-DUR PS: ", (new Date().getTime() - start)/1000 + "s");
         let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
         let body = xmlHeader + bodySerialized;
 
         console.log("REQ-------------", (req as any).rawBody, req.path);
         console.log("RES-------------", body.substring(0, 10000));
-
-        console.log("SYNC-DUR F: ", (new Date().getTime() - start)/1000 + "s");
 
         res.statusMessage = "Multi-Status";
         res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
@@ -632,20 +626,25 @@ export class WebDAVMemoryServer {
         nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
         let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
         let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
-        let resourceChilds = this.storage.getResourceChilds(new WebdavHref(resourcePathCanonical), propfindDepth);
+        let element = this.storage.getResource(new WebdavHref(resourcePathCanonical));
 
-        if (resourceChilds.length == 0) {
+        if (!element) {
             res.status(404).send();
             return;
         }
+
+        let resourceChilds = new Map<string, WebdavTreeElement>();
+        this.storage.traverse(element, resourceChilds, propfindDepth, 0);
 
         let omit404 = headers.has("prefer") && headers.get("prefer") == "return=minimal";
 
         let responses: WebdavResponse[] = [];
 
-        for (let child of resourceChilds) {
-            let liveProps = this.generateLiveProperties(userResource, rootNamespace, child);
-            let specificProps = child.generateProperties();
+        let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
+
+        for (let child of resourceChilds.values()) {
+            let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, child)];
+            let specificProps = child.resource.generateProperties();
             let deadProperties: WebdavPropertyValue[] = [];
 
             let allProperties = [...liveProps, ...specificProps, ...deadProperties];
@@ -674,7 +673,7 @@ export class WebDAVMemoryServer {
             }
 
             let response = new WebdavResponse(
-                [child.resourceUri],
+                [child.resource.resourceUri],
                 undefined, // error
                 undefined, // response description
                 undefined, // location

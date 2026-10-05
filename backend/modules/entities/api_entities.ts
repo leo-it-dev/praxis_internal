@@ -79,9 +79,9 @@ type EntityStoreResult<
 
 
 export interface IEntityUpdate {
-    entityModified(entityType: EntityType, entity: CombinedEntity): void;
-    entityDeleted(entityType: EntityType, entity: DeletableChunk): void;
-    entityAdded(entityType: EntityType, entity: CombinedEntity): void;
+    entityModified(entityType: EntityType, entity: CombinedEntity): Promise<void>;
+    entityDeleted(entityType: EntityType, entity: DeletableChunk): Promise<void>;
+    entityAdded(entityType: EntityType, entity: CombinedEntity): Promise<void>;
 }
 
 export class ApiModuleEntities extends ApiModuleAuthorized {
@@ -296,14 +296,34 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
 
         try {
             let customerData = (await this.buildCombinedEntities("customers", this.entityProviders.customer, undefined));
-            customerData.newlyDeletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.CUSTOMER, c)));
-            customerData.newlyAddedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityAdded(EntityType.CUSTOMER, c)));
+            for (let obs of this.dataObservers) {
+                for (let del of customerData.newlyDeletedEntities) {
+                    await obs.entityDeleted(EntityType.CUSTOMER, del);
+                }
+                for (let newly of customerData.newlyDeletedEntities) {
+                    await obs.entityAdded(EntityType.CUSTOMER, newly)
+                }
+            }
+
             let businessData = (await this.buildCombinedEntities("businesses", this.entityProviders.business, undefined));
-            businessData.newlyDeletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.BUSINESS, c)));
-            businessData.newlyAddedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityAdded(EntityType.BUSINESS, c)));
+            for (let obs of this.dataObservers) {
+                for (let del of businessData.newlyDeletedEntities) {
+                    await obs.entityDeleted(EntityType.BUSINESS, del);
+                }
+                for (let newly of businessData.newlyDeletedEntities) {
+                    await obs.entityAdded(EntityType.BUSINESS, newly)
+                }
+            }
+
             let drugData = (await this.buildCombinedEntities("drugs", this.entityProviders.drugs, undefined));
-            drugData.newlyDeletedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityDeleted(EntityType.DRUG, c)));
-            drugData.newlyAddedEntities.forEach(c => this.dataObservers.forEach(obs => obs.entityAdded(EntityType.DRUG, c)));
+            for (let obs of this.dataObservers) {
+                for (let del of drugData.newlyDeletedEntities) {
+                    await obs.entityDeleted(EntityType.DRUG, del);
+                }
+                for (let newly of drugData.newlyDeletedEntities) {
+                    await obs.entityAdded(EntityType.DRUG, newly)
+                }
+            }
             await this.buildCombinedEntities("drugsExternal", this.entityProviders.drugsExternal, undefined);
         } catch (err) {
             this.logger().error(

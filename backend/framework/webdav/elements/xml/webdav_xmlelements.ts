@@ -1,6 +1,6 @@
 import { EWebdavUserPrivilege } from "../../../../../api_common/generic_types/vcard";
 import { escapeXml, unescapeXml } from "../../../../utilities/xml";
-import { getWebdavServeDomain } from "../../webdav_memory_server";
+import { getWebdavServeDomain } from "../../webdav_server";
 
 export const DAV_NAMESPACE_HREF = "DAV:";
 export const DAV_NAMESPACE = "D:";
@@ -130,6 +130,9 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
     public href: string = "";
     
     pathToUrl(path: string): string {
+        if (!path.endsWith("/")) {
+            path += "/";
+        }
         if (path) {
             if (path.startsWith("http://") || path.startsWith("https://")) {
                 return path;
@@ -209,6 +212,13 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
             }
         }
         return true;
+    }
+
+    parent() {
+        let href = this.href.endsWith("/") ? this.href.substring(0, this.href.length-1) : this.href;
+        let pathSplit = new URL(href).pathname.split("/");
+        let path = pathSplit.slice(0, pathSplit.length - 1).join("/");
+        return new WebdavHref(path);
     }
 }
 

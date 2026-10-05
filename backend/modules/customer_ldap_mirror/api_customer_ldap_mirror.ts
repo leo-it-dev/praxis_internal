@@ -112,12 +112,12 @@ export class ApiModuleCustomerLdapMirror extends ApiModuleAuthorized implements 
 
     registerEndpoints(): void {}
    
-    entityAdded(entityType: EntityType, entity: CombinedEntity): void {
+    async entityAdded(entityType: EntityType, entity: CombinedEntity): Promise<void> {
         if (entityType == EntityType.CUSTOMER) {
             this.memoryStore.storeEntry(this.buildLdapEntryFromCustomer(entity as Customer))
         }
     }
-    entityDeleted(entityType: EntityType, entity: DeletableChunk): void {
+    async entityDeleted(entityType: EntityType, entity: DeletableChunk): Promise<void> {
         if (entityType == EntityType.CUSTOMER) {
             let entry = this.memoryStore.getAllEntries().find(e => e.attributes.find(attr => attr.type.toString() == "commonId")?.vals[0].toString() == entity.commonId)
             if (entry) {
@@ -125,7 +125,7 @@ export class ApiModuleCustomerLdapMirror extends ApiModuleAuthorized implements 
             }
         }
     }
-    entityModified(entityType: EntityType, entity: CombinedEntity): void {
+    async entityModified(entityType: EntityType, entity: CombinedEntity): Promise<void> {
         if (entityType == EntityType.CUSTOMER) {
             let entry = this.memoryStore.getAllEntries().find(e => e.attributes.find(attr => attr.type.toString() == "commonId")?.vals[0].toString() == entity.commonId)
             if (entry) {
