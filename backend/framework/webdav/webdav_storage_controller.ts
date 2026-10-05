@@ -121,13 +121,13 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         return undefined;
     }
 
-    public dropResource(path: string, deleted: number) {
+    public async dropResource(path: string, deleted: number) {
         let storage = this.getStorage(new WebdavHref(path));
         let resource = this.getResources(new WebdavHref(path)).get(path);
         if (resource) {
-            storage.dropResource(path, deleted);
+            await storage.dropResource(path, deleted);
             if (resource instanceof WebdavSContact) {
-                storage.registerDeletedCustomer(path, deleted);
+                await storage.registerDeletedCustomer(path, deleted);
             }
             this.updateSyncTokens(resource.resourceUri, deleted);
         }
@@ -223,7 +223,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
 
     markSyncTokenDirty(resource: WebdavSResource): void {
         let addressBook: WebdavSResource | undefined = resource;
-        while(addressBook && !(resource instanceof WebdavSAddressBook)) {
+        while(addressBook && !(addressBook instanceof WebdavSAddressBook)) {
             addressBook = this.findParent(addressBook.resourceUri);
         }
         if (addressBook) {

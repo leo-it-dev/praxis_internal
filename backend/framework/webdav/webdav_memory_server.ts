@@ -3,18 +3,15 @@ import express = require('express');
 import https = require('node:https');
 import * as config from 'config';
 import { getServeDomain } from '../..';
-import { CombinedEntity, DeletableChunk, EntityType } from '../../../api_common/generic_types/chunk';
-import { Vcard, WebdavSResourceType } from '../../../api_common/generic_types/vcard';
+import { WebdavSResourceType } from '../../../api_common/generic_types/vcard';
 import { getLogger } from '../../logger';
-import { ApiModuleEntities, IEntityUpdate } from '../../modules/entities/api_entities';
 import * as ssl from '../../ssl/ssl';
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
 import { WebdavAddressbookMultiget, WebdavSyncCollection } from './elements/xml/webdav_carddav_xmlelements';
 import { WebdavResourceType } from './elements/xml/webdav_properties';
 import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavCurrentUserPrivilege, WebdavError, WebdavHref, WebdavMultiStatus, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
-import { WebdavMemoryStorage } from './webdav_memory_storage';
-import { WebdavStorageController } from './webdav_storage_controller';
 import { VCard3 } from './vcard';
+import { WebdavStorageController } from './webdav_storage_controller';
 
 let logger = getLogger('webdav-memory-server');
 const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
@@ -34,12 +31,15 @@ export class WebDAVMemoryServer {
         this.app = express();
         this.app.set('etag', false);
 
+        // KEEP AT TOP
         this.app.use(this.parseXmlBody.bind(this));
+        this.app.use(this.authenticateWebDAVRequest.bind(this));
+        // METHOD HANDLING STARTS HERE
         this.app.use(this.handleOptionsRequest.bind(this));
         this.app.use(this.handleGetRequest.bind(this));
         this.app.use(this.handlePutRequest.bind(this));
+        this.app.use(this.handleDeleteRequest.bind(this));
         this.app.use(this.redirectWellKnown.bind(this));
-        this.app.use(this.authenticateWebDAVRequest.bind(this));
         this.app.use(this.handleWebDAVRequest.bind(this));
         https.createServer(ssl.SSL_OPTIONS, this.app).listen(WEBDAV_SERVER_PORT);
         logger.info("WebDAV server started up!", {port: WEBDAV_SERVER_PORT});
@@ -97,6 +97,55 @@ export class WebDAVMemoryServer {
                     body
                 );
             }
+        } else {
+            next();
+        }
+    }
+
+    async handleDeleteRequest(req: express.Request, res: express.Response, next: () => void) {
+        if (req.method == "DELETE") {
+            let headers = new Map<string, string>(
+                Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
+            );
+            let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
+            let userResource = this.storage.resolvePrincipalByUsername(req.path, username);
+
+            if (!userResource) { // no resource is associated with the logged in user
+                res.status(404).send();
+                return;
+            }
+
+            console.log("")
+            console.log("")
+            console.log("")
+            console.log("")
+            console.log("----  Headers: ", req.body, req.headers, req.path);
+
+            let canonicalPath = this.resourcePathFromReqPath(req.path);
+            let resourcePath = new WebdavHref(canonicalPath);
+            let resource = this.storage.getResource(resourcePath);
+
+            if (!resource) {
+                res.statusMessage = "Not Found";
+                res.status(404).send();
+                return;
+            }
+
+            let deleted = new Date().getTime();
+            if (resource.type.includes(WebdavSResourceType.COLLECTION)) {
+                let childs = this.storage.getResourceChilds(resourcePath, WebdavPropfindDepth.DINFINITY);
+                for (let child of childs) {
+                    this.storage.dropResource(child.resourceUri.path, deleted);
+                }
+            } else {
+                await this.storage.dropResource(resourcePath.path, deleted);
+            }
+
+            res.statusMessage = "No Content";
+            res.status(204).send();
+
+            console.log("REQ-------------", (req as any).rawBody, req.path);
+            console.log("RES------------- success");
         } else {
             next();
         }
@@ -408,6 +457,7 @@ export class WebDAVMemoryServer {
     handleSyncCollection(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
         let nsStore = new XmlNamespaceStore();
         let report = new WebdavSyncCollection().deserialize(req.body, new XmlNamespace(""), nsStore);
+        let start = new Date().getTime();
 
         let nsStoreSerial = new XmlNamespaceStore();
         nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
@@ -456,6 +506,9 @@ export class WebDAVMemoryServer {
         let currentSyncToken = resource.getSyncTokenUri();
 
         let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource, syncToken);
+
+        console.log("SYNC-DUR PN: ", (new Date().getTime() - start)/1000 + "s");
+
         for (let resourceAddedOrModifed of changesSinceToken.addedOrModified) {
             let resource = this.storage.getResource(new WebdavHref(resourceAddedOrModifed));
             if (!resource) {
@@ -502,6 +555,27 @@ export class WebDAVMemoryServer {
             responses.push(response);
         }
 
+        console.log("SYNC-DUR PD: ", (new Date().getTime() - start)/1000 + "s");
+
+        // we do NOT want to omit 404's for deleted elements even if prefer: return=minimal is set.
+        // the client needs to know about deleted elements.
+        for (let deleted of changesSinceToken.deleted) {
+            // <D:response>
+            // <D:href>http://webdav.example.com/home/cyrusdaboo/test.doc</D:href>
+            // <D:status>HTTP/1.1 404 Not Found</D:status>
+            // </D:response>
+
+            let response = new WebdavResponse(
+                [new WebdavHref(deleted)],
+                undefined, // error
+                undefined, // response description
+                undefined, // location
+                new WebdavStatus("HTTP/1.1 404 Not Found"), // webdav status
+                []
+            );
+            responses.push(response);
+        }
+
         // handle live properties
         let multistatusResponse = new WebdavMultiStatus(
             responses,
@@ -510,11 +584,14 @@ export class WebDAVMemoryServer {
         )
 
         let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
+        console.log("SYNC-DUR PS: ", (new Date().getTime() - start)/1000 + "s");
         let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
         let body = xmlHeader + bodySerialized;
 
         console.log("REQ-------------", (req as any).rawBody, req.path);
-        console.log("RES-------------", body);
+        console.log("RES-------------", body.substring(0, 10000));
+
+        console.log("SYNC-DUR F: ", (new Date().getTime() - start)/1000 + "s");
 
         res.statusMessage = "Multi-Status";
         res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
