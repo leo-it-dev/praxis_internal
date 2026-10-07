@@ -1,4 +1,4 @@
-import { EWebdavUserPrivilege } from "../../../../../api_common/generic_types/vcard";
+import { EWebdavUserPrivilege, WebdavSResourceType } from "../../../../../api_common/generic_types/vcard";
 import { escapeXml, unescapeXml } from "../../../../utilities/xml";
 import { getWebdavServeDomain } from "../../webdav_server";
 
@@ -128,10 +128,13 @@ export class WebdavStatus implements IWebdavSerializable {
  */
 export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<WebdavHref> {
     public href: string = "";
-    
-    pathToUrl(path: string): string {
-        if (!path.endsWith("/")) {
+
+    pathToUrl(path: string, type: WebdavSResourceType|undefined): string {
+        if ((type == WebdavSResourceType.COLLECTION || type == WebdavSResourceType.ADDRESS_BOOK ||type == WebdavSResourceType.PRINCIPAL) && !path.endsWith("/")) {
             path += "/";
+        }
+        if (type == WebdavSResourceType.RESOURCE && path.endsWith("/")) {
+            path = path.substring(0, path.length - 1);
         }
         if (path) {
             if (path.startsWith("http://") || path.startsWith("https://")) {
@@ -148,9 +151,10 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
     }
 
     constructor(
-        href: string = ""
+        href: string = "",
+        private type: WebdavSResourceType | undefined = undefined
     ) {
-        this.href = this.pathToUrl(href);
+        this.href = this.pathToUrl(href, type);
     }
 
     get path(): string {
@@ -164,7 +168,7 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
 
     deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavHref {
         new XmlNamespace().deserialize(body, parentNamespace, nsStore);
-        this.href = this.pathToUrl(decodeURI(unescapeXml(body._)));
+        this.href = this.pathToUrl(decodeURI(unescapeXml(body._)), this.type);
         return this;
     }
 
@@ -218,7 +222,7 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
         let href = this.href.endsWith("/") ? this.href.substring(0, this.href.length-1) : this.href;
         let pathSplit = new URL(href).pathname.split("/");
         let path = pathSplit.slice(0, pathSplit.length - 1).join("/");
-        return new WebdavHref(path);
+        return new WebdavHref(path, WebdavSResourceType.COLLECTION);
     }
 }
 
@@ -246,7 +250,7 @@ export class WebdavError implements IWebdavSerializable {
     }
     serialize(nsStore?: XmlNamespaceStore): string {
         let [openTag, closeTag] = buildTag("error", new XmlNamespace(DAV_NAMESPACE), nsStore);
-        return openTag + "\r\n" + this.error.serialize() + "\r\n" + closeTag + "\r\n";
+        return openTag + "\r\n" + this.error.serialize() + closeTag + "\r\n";
     }
 }
 
@@ -705,6 +709,56 @@ export class WebdavCurrentUserPrivilege implements IWebdavSerializable {
             serial += openTagPriv + tagPrivSpec + closeTagPriv + "\r\n";
         }
 
+        return serial;
+    }
+}
+
+/**
+ * <!ELEMENT resource ( href, privilege )
+ */
+export class WebdavErrorResource implements IWebdavSerializable {
+    
+    constructor(
+        public href: WebdavHref,
+        public privilege: WebdavCurrentUserPrivilege
+    ) {
+
+    }
+    
+    serialize(nsStore?: XmlNamespaceStore): string {
+        let ns = new XmlNamespace(DAV_NAMESPACE);
+        let [openTagPriv, closeTagPriv] = buildTag("resource", ns, nsStore);
+        return openTagPriv + "\r\n" + this.href.serialize() + this.privilege.serialize() + closeTagPriv + "\r\n";
+    }
+}
+
+/**
+ * <!ELEMENT need-privileges (resource)* >
+ * 
+ * <D:need-privileges>
+ *   <D:resource>
+ *       <D:href>/contacts/</D:href>
+ *       <D:privilege>
+ *           <D:read/>
+ *       </D:privilege>
+ *   </D:resource>
+ * </D:need-privileges>
+ */
+export class WebdavNeedPrivileges implements IWebdavSerializable {
+    constructor(
+        public privilegeErrors: WebdavErrorResource[]
+    ) {}
+
+    serialize(nsStore?: XmlNamespaceStore): string {
+        let ns = new XmlNamespace(DAV_NAMESPACE);
+        let [openTagPriv, closeTagPriv] = buildTag("need-privileges", ns, nsStore);
+        let serial = openTagPriv + "\r\n";
+
+        for (let priv of this.privilegeErrors) {
+            serial += priv.serialize();
+        }
+
+        serial += closeTagPriv + "\r\n";
         return serial;
     }
 }

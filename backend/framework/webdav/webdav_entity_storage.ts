@@ -1,4 +1,4 @@
-import { EWebdavUserPrivilege, Vcard } from "../../../api_common/generic_types/vcard";
+import { EWebdavUserPrivilege, Vcard, WebdavSResourceType } from "../../../api_common/generic_types/vcard";
 import { ApiModuleCarddav } from "../../modules/carddav/api_carddav";
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from "./elements/storage_elements";
 import { WebdavHref } from "./elements/xml/webdav_xmlelements";
@@ -15,18 +15,18 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
     private webdavResourceFromEntity(entity: Vcard): WebdavSResource | undefined {
         if (entity.internalType == "PRINCIPAL") {
             let principal = new WebdavSPrincipal(
-                new WebdavHref(entity.commonId), 
+                new WebdavHref(entity.commonId, WebdavSResourceType.PRINCIPAL), 
                 entity.vcard != "" ? new TextEncoder().encode(entity.vcard) : undefined,
                 entity.principalUsername, 
                 entity.principalPassword, 
-                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0]), aclEntry[1]])) : undefined
+                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined
             );
             return principal;
         } else if (entity.internalType == "ADDRESSBOOK") {
             let addressBook = new WebdavSAddressBook(
-                new WebdavHref(entity.commonId), 
+                new WebdavHref(entity.commonId, WebdavSResourceType.ADDRESS_BOOK), 
                 entity.vcard != "" ? new TextEncoder().encode(entity.vcard) : undefined,
-                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0]), aclEntry[1]])) : undefined,
+                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined,
                 entity.displayName
             );
             return addressBook;
@@ -35,19 +35,19 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
             if (!vcard) return undefined;
             let contact = new WebdavSContact(
                 vcard.uid,
-                new WebdavHref(entity.commonId),
+                new WebdavHref(entity.commonId, WebdavSResourceType.RESOURCE),
                 entity.entityType, 
                 vcard,
-                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0]), aclEntry[1]])) : undefined,
+                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined,
                 entity.changed
             );
             return contact;
         } else if (entity.internalType == "RESOURCE") {
             let resource = new WebdavSResource(
-                new WebdavHref(entity.commonId),
+                new WebdavHref(entity.commonId, WebdavSResourceType.RESOURCE),
                 entity.entityType, 
                 entity.vcard != "" ? new TextEncoder().encode(entity.vcard) : undefined,
-                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0]), aclEntry[1]])) : undefined
+                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined
             );
             return resource;
         } else {
@@ -143,6 +143,11 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
     }
 
     initItems(): void {
+        // reconstruct tree structure from flat relational database entries.
+        // we sort our entries layer wise. The first items processed are at the root layer, the next are one layer down and so on.
+        // this way for each entry to be added we already have created it's parent and can find it in the entry list.
+        // the following algorithm is not neccessarily fast, but works and is only run once at startup therefore it should be good enough.
+
         let entities = this.entityStorage.getVcardList();
         entities.sort((e1, e2) => { // sort in ascending depth -> depth0 (1 element) -> depth1 (x elements) -> depth2 (y elements)
             let c1 = e1.commonId.endsWith("/") ? e1.commonId : e1.commonId + "/";

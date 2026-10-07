@@ -110,7 +110,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
     }
 
     public registerDeletedCustomer(resource: string, deleted: number) {
-        let storage = this.getStorage(new WebdavHref(resource));
+        let storage = this.getStorage(new WebdavHref(resource, WebdavSResourceType.RESOURCE));
         storage.registerDeletedCustomer(resource, deleted);
     }
 
@@ -119,7 +119,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
     }
 
     public resourceExists(path: string): boolean {
-        return this.getResources(new WebdavHref(path)).has(path);
+        return this.getResources(new WebdavHref(path, undefined)).has(path);
     }
 
     public resolvePrincipalByUsername(username: string): WebdavSPrincipal | undefined {
@@ -186,7 +186,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         ];
 
         do {
-            let currResourceACL: EWebdavUserPrivilege[] = [];
+            let currResourceACL: EWebdavUserPrivilege[]|undefined = undefined;
             if (currentResource.resource.acl) {
                 for (let [princPath, perm] of currentResource.resource.acl) {
                     if (princPath.path == principal.resourceUri.path) {

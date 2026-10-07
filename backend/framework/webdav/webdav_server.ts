@@ -3,13 +3,13 @@ import express = require('express');
 import https = require('node:https');
 import * as config from 'config';
 import { getServeDomain } from '../..';
-import { WebdavSResourceType } from '../../../api_common/generic_types/vcard';
+import { EWebdavUserPrivilege, WebdavSResourceType } from '../../../api_common/generic_types/vcard';
 import { getLogger } from '../../logger';
 import * as ssl from '../../ssl/ssl';
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
 import { WebdavAddressbookMultiget, WebdavSyncCollection } from './elements/xml/webdav_carddav_xmlelements';
 import { WebdavResourceType } from './elements/xml/webdav_properties';
-import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavCurrentUserPrivilege, WebdavError, WebdavHref, WebdavMultiStatus, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
+import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavCurrentUserPrivilege, WebdavError, WebdavErrorResource, WebdavHref, WebdavMultiStatus, WebdavNeedPrivileges, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
 import { VCard3 } from './vcard';
 import { WebdavStorageController } from './webdav_storage_controller';
 import { WebdavTreeElement } from './webdav_storage_interface';
@@ -19,6 +19,28 @@ const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
 
 export function getWebdavServeDomain() {
     return getServeDomain() + ":" + WEBDAV_SERVER_PORT;
+}
+
+enum ProcessingStatus {
+    SUCCESS, SUCCESS_NO_CONTENT, CREATED, NOT_FOUND, FORBIDDEN, PRECONDITION_FAILED, BAD_REQUEST, MULTI_STATUS, UNAUTHORIZED
+}
+
+enum ContentType {
+    XML, VCARD
+}
+
+type ProcessingResult = {
+    status: ProcessingStatus,
+    body: string,
+    contentType: ContentType
+};
+
+function pr(status: ProcessingStatus, body: string = "", contentType: ContentType = ContentType.XML): ProcessingResult {
+    return {
+        body: body,
+        status: status,
+        contentType: contentType
+    }
 }
 
 export class WebDAVServer {
@@ -36,14 +58,10 @@ export class WebDAVServer {
         this.app.use(this.parseXmlBody.bind(this));
         this.app.use(this.authenticateWebDAVRequest.bind(this));
         // METHOD HANDLING STARTS HERE
-        this.app.use(this.handleOptionsRequest.bind(this));
-        this.app.use(this.handleGetRequest.bind(this));
-        this.app.use(this.handlePutRequest.bind(this));
-        this.app.use(this.handleDeleteRequest.bind(this));
         this.app.use(this.redirectWellKnown.bind(this));
         this.app.use(this.handleWebDAVRequest.bind(this));
         https.createServer(ssl.SSL_OPTIONS, this.app).listen(WEBDAV_SERVER_PORT);
-        logger.info("WebDAV server started up!", {port: WEBDAV_SERVER_PORT});
+        logger.info("WebDAV server started up!", { port: WEBDAV_SERVER_PORT });
     }
 
     parseXmlBody(req: express.Request, res: express.Response, next: () => void) {
@@ -59,193 +77,173 @@ export class WebDAVServer {
         }
     }
 
-    handleOptionsRequest(req: express.Request, res: express.Response, next: () => void) {
-        if (req.method == "OPTIONS") {
-            let resourcePath = this.resourcePathFromReqPath(req.path);
-            let resourceChilds = new Map<string, WebdavTreeElement>();
-            let element = this.storage.getResource(new WebdavHref(resourcePath));
-            if(element && element.resource instanceof WebdavSAddressBook) {
-                res.setHeader("DAV", "1, 2, 3, addressbook");
-                res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
-                                        "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
-                console.log("REQ Options", (req as any).rawBody, req.path, element);
-            } else {
-                res.setHeader("DAV", "1, 2, 3, addressbook");
-                res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
-                                        "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
-                console.log("REQ Options", (req as any).rawBody, req.path);
-            }
-            res.status(200).send();
+    toNormalizedHeaderMap(req: express.Request) {
+        let headers = new Map<string, string>(
+            Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
+        );
+        return headers;
+    }
+
+    userResourceFromAuthorizedReq(headers: Map<string, string>) {
+        let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
+        let userResource = this.storage.resolvePrincipalByUsername(username);
+        return userResource;
+    }
+
+    handleOptionsRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): ProcessingResult {
+        let requiredPermissions: EWebdavUserPrivilege[] = [EWebdavUserPrivilege.READ];
+
+        let resourcePath = this.resourcePathFromReqPath(req.path);
+        let element = this.storage.getResource(new WebdavHref(resourcePath, undefined));
+        if (!element) {
+            return pr(ProcessingStatus.NOT_FOUND);
+        }
+
+        let effectiveACL = this.storage.evaluateEffectiveACLOnResource(element, userResource);
+        if (requiredPermissions.find(reqired => !effectiveACL.includes(reqired)) != undefined) {
+            return pr(ProcessingStatus.FORBIDDEN);
+        }
+
+        if (element && element.resource instanceof WebdavSAddressBook) {
+            res.setHeader("DAV", "1, 2, 3, addressbook");
+            res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
+                "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
+            console.log("REQ Options", (req as any).rawBody, req.path, element);
         } else {
-            next();
+            res.setHeader("DAV", "1, 2, 3, addressbook");
+            res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
+                "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
+            console.log("REQ Options", (req as any).rawBody, req.path);
+        }
+        return pr(ProcessingStatus.SUCCESS);
+    }
+
+    handleGetRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): ProcessingResult {
+        let resourcePath = this.resourcePathFromReqPath(req.path);
+        let tree = this.storage.getResource(new WebdavHref(resourcePath, WebdavSResourceType.RESOURCE));
+
+        if (!tree || !tree.resource.content) {
+            return pr(ProcessingStatus.NOT_FOUND);
+        } else {
+            let effectiveACL = this.storage.evaluateEffectiveACLOnResource(tree, userResource);
+            if (!effectiveACL.includes(EWebdavUserPrivilege.READ)) {
+                return pr(ProcessingStatus.FORBIDDEN);
+            }
+
+            let body = tree.resource.contentToString();
+            res.setHeader("ETag", '"' + tree.resource.getEtag() + '"');
+            return pr(ProcessingStatus.SUCCESS, body, ContentType.VCARD);
         }
     }
 
-    handleGetRequest(req: express.Request, res: express.Response, next: () => void) {
-        if (req.method == "GET") {
-            let resourcePath = this.resourcePathFromReqPath(req.path);
-            let tree = this.storage.getResource(new WebdavHref(resourcePath));
-            if (!tree || !tree.resource.content) {
-                res.statusMessage = "Not Found";
-                res.status(404).send();
-                return;
-            } else {
-                let body = tree.resource.contentToString();
-                res.setHeader("ETag", '"' + tree.resource.getEtag() + '"');
-                res.setHeader("Content-Type", "text/vcard; charset=\"utf-8\"")
-                res.setHeader("Content-Length", body.length)
-                res.status(200).send(
-                    body
-                );
+    async handleDeleteRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): Promise<ProcessingResult> {
+        let canonicalPath = this.resourcePathFromReqPath(req.path);
+        let resourcePath = new WebdavHref(canonicalPath, undefined);
+        let tree = this.storage.getResource(resourcePath);
+
+        if (!tree || !tree.parent) {
+            return pr(ProcessingStatus.NOT_FOUND);
+        }
+
+        let permissions = this.storage.evaluateEffectiveACLOnResource(tree.parent, userResource);
+        if (!permissions.includes(EWebdavUserPrivilege.UNBIND)) {
+            let nsStoreErr = new XmlNamespaceStore();
+            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+            let needPriv = new WebdavNeedPrivileges([
+                new WebdavErrorResource(tree.resource.resourceUri, new WebdavCurrentUserPrivilege([ EWebdavUserPrivilege.UNBIND ]))
+            ]);
+            let error = new WebdavError(needPriv);
+            return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
+        }
+
+        let deleted = new Date().getTime();
+        if (tree.resource.type.includes(WebdavSResourceType.COLLECTION)) {
+            let childs = new Map<string, WebdavTreeElement>();
+            this.storage.traverse(tree, childs, WebdavPropfindDepth.DINFINITY, 0);
+            for (let child of childs.values()) {
+                this.storage.dropResource(child, deleted);
             }
         } else {
-            next();
+            await this.storage.dropResource(tree, deleted);
         }
+
+        return pr(ProcessingStatus.SUCCESS_NO_CONTENT);
     }
 
-    async handleDeleteRequest(req: express.Request, res: express.Response, next: () => void) {
-        if (req.method == "DELETE") {
-            let headers = new Map<string, string>(
-                Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
-            );
-            let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-            let userResource = this.storage.resolvePrincipalByUsername(username);
+    async handlePutRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): Promise<ProcessingResult> {
+        let canonicalPath = this.resourcePathFromReqPath(req.path);
+        let resourcePath = new WebdavHref(canonicalPath, WebdavSResourceType.RESOURCE);
+        let tree = this.storage.getResource(resourcePath);
+        let etags = headers.get('if-none-match');
 
-            if (!userResource) { // no resource is associated with the logged in user
-                res.status(404).send();
-                return;
+        if (tree && etags) {
+            if (etags == "*") {
+                return pr(ProcessingStatus.PRECONDITION_FAILED);
             }
 
-            console.log("")
-            console.log("")
-            console.log("")
-            console.log("")
-            console.log("----  Headers: ", req.body, req.headers, req.path);
+            let compareEtags = etags.split(",").map(e => e.split("\"")[1]);
+            let currentEtag = tree.resource.getEtag();
 
-            let canonicalPath = this.resourcePathFromReqPath(req.path);
-            let resourcePath = new WebdavHref(canonicalPath);
-            let tree = this.storage.getResource(resourcePath);
-
-            if (!tree) {
-                res.statusMessage = "Not Found";
-                res.status(404).send();
-                return;
+            if (compareEtags.includes(currentEtag)) {
+                return pr(ProcessingStatus.PRECONDITION_FAILED);
             }
-
-            let deleted = new Date().getTime();
-            if (tree.resource.type.includes(WebdavSResourceType.COLLECTION)) {
-                let childs = new Map<string, WebdavTreeElement>();
-                this.storage.traverse(tree, childs, WebdavPropfindDepth.DINFINITY, 0);
-                for (let child of childs.values()) {
-                    this.storage.dropResource(child, deleted);
-                }
-            } else {
-                await this.storage.dropResource(tree, deleted);
-            }
-
-            res.statusMessage = "No Content";
-            res.status(204).send();
-
-            console.log("REQ-------------", (req as any).rawBody, req.path);
-            console.log("RES------------- success");
-        } else {
-            next();
         }
-    }
 
-    async handlePutRequest(req: express.Request, res: express.Response, next: () => void) {
-        if (req.method == "PUT") {
-            let headers = new Map<string, string>(
-                Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
-            );
-            let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-            let userResource = this.storage.resolvePrincipalByUsername(username);
-
-            if (!userResource) { // no resource is associated with the logged in user
-                res.status(404).send();
-                return;
-            }
-
-            console.log("")
-            console.log("")
-            console.log("")
-            console.log("")
-            console.log("----  Headers: ", req.body, req.headers, req.path);
-
-
-            let canonicalPath = this.resourcePathFromReqPath(req.path);
-            let resourcePath = new WebdavHref(canonicalPath);
-            let tree = this.storage.getResource(resourcePath);
-            let etags = headers.get('if-none-match');
-
-            if (tree && etags) {
-                if (etags == "*") {
-                    res.statusMessage = "Precondition Failed";
-                    res.status(412).send();
-                    return;
-                }
-
-                let compareEtags = etags.split(",").map(e => e.split("\"")[1]);
-                let currentEtag = tree.resource.getEtag();
-
-                if (compareEtags.includes(currentEtag)) {
-                    res.statusMessage = "Precondition Failed";
-                    res.status(412).send();
-                    return;
-                }
-            }
-
-            // create or replace resource
-            let vcardText = req.body;
-            let vcard = VCard3.fromString(vcardText);
-            if (!vcard) {
-                res.statusMessage = "Bad Request";
-                res.status(400).send();
-                return;
-            }
-
-            let parentTree = this.storage.getResource(resourcePath.parent());
-
-            if (!parentTree) {
-                res.statusMessage = "Bad Request";
-                res.status(400).send();
-                return;
-            }
-
-            let uid = req.path.split("/").pop()!;
-            let changeTime = new Date().getTime();
-
-            if (tree) {
-                await this.storage.dropResource(tree, changeTime);
-            }
-
-            await this.storage.registerResource(parentTree, new WebdavSContact(
-                uid,
-                resourcePath,
-                [WebdavSResourceType.RESOURCE],
-                vcard,
-                undefined,
-                changeTime
-            ));
-
-            console.log("REQ-------------", (req as any).rawBody, req.path);
-            console.log("RES------------- success");
-
-            if (tree) {
-                res.statusMessage = "No Content";
-                res.status(204).send();
-            } else {
-                res.statusMessage = "Created";
-                res.status(201).send();
-            }
-        } else {
-            next();
+        // create or replace resource
+        let vcardText = req.body;
+        let vcard = VCard3.fromString(vcardText);
+        if (!vcard) {
+            return pr(ProcessingStatus.BAD_REQUEST);
         }
+
+        let parentTree = this.storage.getResource(resourcePath.parent());
+
+        if (!parentTree) {
+            return pr(ProcessingStatus.BAD_REQUEST);
+        }
+
+        let uid = req.path.split("/").pop()!;
+        let changeTime = new Date().getTime();
+
+        if (tree) {
+            let permissions = this.storage.evaluateEffectiveACLOnResource(tree, userResource);
+            if (!permissions.includes(EWebdavUserPrivilege.WRITE_CONTENT)) {
+                let nsStoreErr = new XmlNamespaceStore();
+                nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+                let needPriv = new WebdavNeedPrivileges([
+                    new WebdavErrorResource(tree.resource.resourceUri, new WebdavCurrentUserPrivilege([ EWebdavUserPrivilege.WRITE_CONTENT ]))
+                ]);
+                let error = new WebdavError(needPriv);
+                return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
+            }
+            await this.storage.dropResource(tree, changeTime);
+        }
+
+        let permissions = this.storage.evaluateEffectiveACLOnResource(parentTree, userResource);
+        if (!permissions.includes(EWebdavUserPrivilege.BIND)) {
+            let nsStoreErr = new XmlNamespaceStore();
+            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+            let needPriv = new WebdavNeedPrivileges([
+                new WebdavErrorResource(parentTree.resource.resourceUri, new WebdavCurrentUserPrivilege([ EWebdavUserPrivilege.BIND ]))
+            ]);
+            let error = new WebdavError(needPriv);
+            return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
+        }
+
+        await this.storage.registerResource(parentTree, new WebdavSContact(
+            uid,
+            resourcePath,
+            [WebdavSResourceType.RESOURCE],
+            vcard,
+            undefined,
+            changeTime
+        ));
+
+        return pr(tree ? ProcessingStatus.SUCCESS_NO_CONTENT : ProcessingStatus.CREATED);
     }
 
     redirectWellKnown(req: express.Request, res: express.Response, next: () => void) {
         if (req.path == "/.well-known/carddav") {
-            console.log("REQ-------------", (req as any).rawBody, req.path);
             res
                 .status(301)
                 .setHeader("Location", "/carddav")
@@ -257,59 +255,127 @@ export class WebDAVServer {
 
     authenticateWebDAVRequest(req: express.Request, res: express.Response, next: () => void) {
         if (!req.headers.authorization) {
-            res.status(400).send();
-            return;
+            return this.sendResponse(res, {status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML});
         }
         if (!req.headers.authorization.startsWith("Basic ")) {
-            res.status(401).send();
-            return;
+            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML});
         }
         let basicAuth = atob(req.headers.authorization.split("Basic ")[1]);
         let username = basicAuth.split(":")[0];
         let password = basicAuth.split(":")[1];
 
         if (username != config.get("carddav-mirror.USERNAME") || password != config.get("carddav-mirror.PASSWORD")) {
-            res.status(401).send();
-            return;
+            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML});
         }
 
         next();
     }
 
-    handleWebDAVRequest(req: express.Request, res: express.Response, next: () => void) {
-        let headers = new Map<string, string>(
-            Object.entries(req.headers).map(header => [header[0].toLowerCase(), header[1] as string])
-        );
-        let username = atob(headers.get("authorization")!.split(" ")[1]).split(":")[0];
-        let userResource = this.storage.resolvePrincipalByUsername(username);
+    async handleWebDAVRequest(req: express.Request, res: express.Response, next: () => void) {
+        let headers = this.toNormalizedHeaderMap(req);
+        let userResource = this.userResourceFromAuthorizedReq(headers);
 
         if (!userResource) { // no resource is associated with the logged in user
-            res.status(404).send();
+            this.sendResponse(res, { status: ProcessingStatus.NOT_FOUND, body: "", contentType: ContentType.XML })
             return;
         }
-        
+
         console.log("")
         console.log("")
         console.log("")
         console.log("")
         console.log("----  Headers: ", req.body, req.headers, req.path);
+        console.log("REQ-------------", (req as any).rawBody, req.path);
 
-        switch(req.method.toUpperCase()) {
+        let result: ProcessingResult | Promise<ProcessingResult> = { status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML };
+        let resultResolved: ProcessingResult;
+        switch (req.method.toUpperCase()) {
             case "PROPFIND":
-                this.handlePropfindRequest(req, res, headers, userResource);
-                logger.debug("Processing WebDAV request!", {source: req.ip, method: req.method});
+                result = this.handlePropfindRequest(req, res, headers, userResource);
                 break;
             case "REPORT":
-                this.handleReportRequest(req, res, headers, userResource);
-                logger.debug("Processing WebDAV request!", {source: req.ip, method: req.method});
+                result = this.handleReportRequest(req, res, headers, userResource);
+                break;
+            case "DELETE":
+                result = this.handleDeleteRequest(req, res, headers, userResource);
+                break;
+            case "GET":
+                result = this.handleGetRequest(req, res, headers, userResource);
+                break;
+            case "OPTIONS":
+                result = this.handleOptionsRequest(req, res, headers, userResource);
+                break;
+            case "PUT":
+                result = this.handlePutRequest(req, res, headers, userResource);
                 break;
             default:
-                logger.debug("Unknown WebDAV request!", {source: req.ip, method: req.method});
-                res.status(400).send();
+                this.sendResponse(res, { status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML })
                 break;
         }
 
+        if (result instanceof Promise) {
+            resultResolved = await result;
+        } else {
+            resultResolved = result;
+        }
+
+        if ('body' in result) {
+            console.log("RES-------------", resultResolved.body.substring(0, 10000));
+        }
+        this.sendResponse(res, resultResolved);
         next();
+    }
+
+    sendResponse(res: express.Response, resultResolved: ProcessingResult) {
+        if (resultResolved.body.length > 0) {
+            res.setHeader("Content-Length", resultResolved.body.length);
+            if(resultResolved.contentType == ContentType.XML) {
+                res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
+                let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
+                resultResolved.body = xmlHeader + resultResolved.body;
+            } else if (resultResolved.contentType == ContentType.VCARD) {
+                res.setHeader("Content-Type", "text/vcard; charset=\"utf-8\"")
+            }
+        }
+
+        switch (resultResolved.status) {
+            case ProcessingStatus.BAD_REQUEST:
+                res.statusMessage = "Bad Request";
+                res.status(400).send(resultResolved.body);
+                break;
+            case ProcessingStatus.FORBIDDEN:
+                res.statusMessage = "Forbidden";
+                res.status(403).send(resultResolved.body);
+                break;
+            case ProcessingStatus.NOT_FOUND:
+                res.statusMessage = "Not Found";
+                res.status(404).send(resultResolved.body);
+                break;
+            case ProcessingStatus.PRECONDITION_FAILED:
+                res.statusMessage = "Precondition Failed";
+                res.status(412).send(resultResolved.body);
+                break;
+            case ProcessingStatus.SUCCESS:
+                res.statusMessage = "Success";
+                res.status(200).send(resultResolved.body);
+                break;
+            case ProcessingStatus.SUCCESS_NO_CONTENT:
+                res.statusMessage = "No Content";
+                res.status(204).send(resultResolved.body);
+                break;
+            case ProcessingStatus.CREATED:
+                res.statusMessage = "Created";
+                res.status(201).send(resultResolved.body);
+                break;
+            case ProcessingStatus.MULTI_STATUS:
+                res.statusMessage = "Multistatus";
+                res.status(207).send(resultResolved.body);
+                break;
+            case ProcessingStatus.UNAUTHORIZED:
+                res.statusMessage = "Unauthorized";
+                res.status(401).send(resultResolved.body);
+                break;
+        }
     }
 
     generateLivePropertiesUserSpecific(userResource: WebdavSResource, parentNS: XmlNamespace): WebdavPropertyValue[] {
@@ -317,7 +383,7 @@ export class WebDAVServer {
         if (userResource instanceof WebdavSPrincipal) {
             props.push(new WebdavPropertyValue(parentNS, "current-user-principal", userResource.resourceUri))
         }
-        props.push(new WebdavPropertyValue(new XmlNamespace(CARDDAV_NAMESPACE), "addressbook-home-set", new WebdavHref("/ab/")))
+        props.push(new WebdavPropertyValue(new XmlNamespace(CARDDAV_NAMESPACE), "addressbook-home-set", new WebdavHref("/ab/", WebdavSResourceType.COLLECTION)))
         return props;
     }
 
@@ -359,7 +425,7 @@ export class WebDAVServer {
         }
         if (propType == WebdavPropRequestType.PROP) {
             return properties!.propVals.filter(propRequested => !propertiesFound.find(propFound => propFound.propertyName == propRequested.propertyName))
-                    .map(prop => prop.propertyName);
+                .map(prop => prop.propertyName);
         }
         return [];
     }
@@ -371,7 +437,7 @@ export class WebDAVServer {
         return path;
     }
 
-    handleAddressbookMultiget(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
+    handleAddressbookMultiget(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): ProcessingResult {
         let nsStore = new XmlNamespaceStore();
         let report = new WebdavAddressbookMultiget().deserialize(req.body, new XmlNamespace(""), nsStore);
 
@@ -380,12 +446,22 @@ export class WebDAVServer {
         nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
         nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
         let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
-        let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
-        let resource = this.storage.getResource(new WebdavHref(resourcePathCanonical));
+        let resourcePathCanonical = new WebdavHref(this.resourcePathFromReqPath(req.path), WebdavSResourceType.ADDRESS_BOOK);
+        let resource = this.storage.getResource(resourcePathCanonical);
 
         if (!resource || !(resource.resource instanceof WebdavSAddressBook)) {
-            res.status(400).send();
-            return;
+            return pr(ProcessingStatus.BAD_REQUEST);
+        }
+
+        let permissions = this.storage.evaluateEffectiveACLOnResource(resource, userResource);
+        if (!permissions.includes(EWebdavUserPrivilege.READ)) {
+            let nsStoreErr = new XmlNamespaceStore();
+            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+            let needPriv = new WebdavNeedPrivileges([
+                new WebdavErrorResource(resourcePathCanonical, new WebdavCurrentUserPrivilege([ EWebdavUserPrivilege.READ ]))
+            ]);
+            let error = new WebdavError(needPriv);
+            return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
         }
 
         let omit404 = headers.has("prefer") && headers.get("prefer") == "return=minimal";
@@ -396,20 +472,284 @@ export class WebDAVServer {
         for (const href of report.href) {
             if (href.belongsTo(resource.resource.resourceUri)) {
                 let child = this.storage.getResource(href);
-                if (!child) {
-                    continue;
-                }
 
+                if (child) {
+                    let permissions = this.storage.evaluateEffectiveACLOnResource(child, userResource);
+                    if (permissions.includes(EWebdavUserPrivilege.READ)) {
+    
+                        let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, child)];
+                        let specificProps = child.resource.generateProperties();
+                        let deadProperties: WebdavPropertyValue[] = [];
+    
+                        let allProperties = [...liveProps, ...specificProps, ...deadProperties];
+                        allProperties = allProperties.filter(
+                            prop => this.propertyRequested(prop.propertyName, report.type, report.prop!)
+                        );
+    
+                        let propfindPropsNotFound = this.propertiesNotFound(report.type, report.prop!, allProperties);
+    
+                        let propStats: WebdavPropStat[] = [];
+    
+                        let successfullPropStat = new WebdavPropStat(
+                            new WebdavProperty(allProperties),
+                            new WebdavStatus("HTTP/1.1 200 OK"),
+                            undefined
+                        );
+                        propStats.push(successfullPropStat);
+    
+                        if (propfindPropsNotFound.length > 0 && !omit404) {
+                            let notFoundPropStat = new WebdavPropStat(
+                                new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
+                                new WebdavStatus("HTTP/1.1 404 Not Found"),
+                                new WebdavResponseDescription("The requested properties were not found on the server.")
+                            );
+                            propStats.push(notFoundPropStat);
+                        }
+    
+                        let response = new WebdavResponse(
+                            [child.resource.resourceUri],
+                            undefined, // error
+                            undefined, // response description
+                            undefined, // location
+                            undefined, // webdav status
+                            propStats
+                        );
+                        responses.push(response);
+                    } else {
+                        let response = new WebdavResponse(
+                            [child.resource.resourceUri],
+                            undefined, // error
+                            undefined, // response description
+                            undefined, // location
+                            new WebdavStatus("HTTP/1.1 403 Forbidden"), // webdav status
+                            []
+                        );
+                        responses.push(response);
+                    }
+                } else {
+                    let response = new WebdavResponse(
+                        [href],
+                        undefined, // error
+                        undefined, // response description
+                        undefined, // location
+                        new WebdavStatus("HTTP/1.1 404 Not Found"), // webdav status
+                        []
+                    );
+                    responses.push(response);
+                }
+            }
+        }
+        // handle live properties
+        let multistatusResponse = new WebdavMultiStatus(
+            responses,
+            undefined // response description
+        )
+
+        return pr(ProcessingStatus.MULTI_STATUS, multistatusResponse.serialize(nsStoreSerial), ContentType.XML );
+    }
+
+    handleSyncCollection(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): ProcessingResult {
+        let nsStore = new XmlNamespaceStore();
+        let report = new WebdavSyncCollection().deserialize(req.body, new XmlNamespace(""), nsStore);
+
+        let nsStoreSerial = new XmlNamespaceStore();
+        nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+        nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
+        nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
+        let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
+        let resourcePathCanonical = new WebdavHref(this.resourcePathFromReqPath(req.path), WebdavSResourceType.ADDRESS_BOOK);
+        let resource = this.storage.getResource(resourcePathCanonical);
+
+        if (!resource || !(resource.resource instanceof WebdavSAddressBook)) {
+            return pr(ProcessingStatus.BAD_REQUEST);
+        }
+
+        let permissions = this.storage.evaluateEffectiveACLOnResource(resource, userResource);
+        if (!permissions.includes(EWebdavUserPrivilege.READ)) {
+            let nsStoreErr = new XmlNamespaceStore();
+            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+            let needPriv = new WebdavNeedPrivileges([
+                new WebdavErrorResource(resourcePathCanonical, new WebdavCurrentUserPrivilege([ EWebdavUserPrivilege.READ ]))
+            ]);
+            let error = new WebdavError(needPriv);
+            return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
+        }
+
+        let syncToken = -1;
+        let invalidToken = false;
+        try {
+            syncToken = WebdavSAddressBook.syncTokenFromUri(new URL(report.syncToken));
+            if (Number.isNaN(syncToken)) {
+                invalidToken = true;
+            }
+        } catch (e) {
+            invalidToken = true;
+        }
+        if (invalidToken) {
+            let nsStoreErr = new XmlNamespaceStore();
+            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+            let precond = new WebdavPrecondValidSyncToken();
+            let error = new WebdavError(precond);
+
+            return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
+        }
+
+        let responses: WebdavResponse[] = [];
+        let currentSyncToken = resource.resource.getSyncTokenUri();
+
+        let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource.resource, syncToken);
+
+        let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
+
+        for (let resourceAddedOrModifed of changesSinceToken.addedOrModified) {
+            let permissions = this.storage.evaluateEffectiveACLOnResource(resourceAddedOrModifed, userResource);
+            /*
+            //TODO:
+            -------- !!! IMPORTANT !!!! We don't comply with RFC3744 here.
+            We WOULD have to withold ACL denied child resources from the response list as implemented here, BUT ALSO mark resource which became unaccessible
+            to users using a 404, and resources that became accessible to users with a new 200.
+            We don't track user ACL changes right now, therefore we just withhold resources the user can't access and call it a day.
+            The whole ACL implementation is still very weak, therefore we might improve this in the future.
+            */
+
+            if (permissions.includes(EWebdavUserPrivilege.READ)) {
+                let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, resourceAddedOrModifed)];
+                let specificProps = resourceAddedOrModifed.resource.generateProperties();
+                let deadProperties: WebdavPropertyValue[] = [];
+
+                let allProperties = [...liveProps, ...specificProps, ...deadProperties];
+                allProperties = allProperties.filter(
+                    prop => this.propertyRequested(prop.propertyName, WebdavPropRequestType.PROP, report.prop!)
+                );
+                let propfindPropsNotFound = this.propertiesNotFound(WebdavPropRequestType.PROP, report.prop!, allProperties);
+                let propStats: WebdavPropStat[] = [];
+
+                let successfullPropStat = new WebdavPropStat(
+                    new WebdavProperty(allProperties),
+                    new WebdavStatus("HTTP/1.1 200 OK"),
+                    undefined
+                );
+                propStats.push(successfullPropStat);
+
+                if (propfindPropsNotFound.length > 0) {
+                    let notFoundPropStat = new WebdavPropStat(
+                        new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
+                        new WebdavStatus("HTTP/1.1 404 Not Found"),
+                        new WebdavResponseDescription("The requested properties were not found on the server.")
+                    );
+                    propStats.push(notFoundPropStat);
+                }
+                let response = new WebdavResponse(
+                    [resourceAddedOrModifed.resource.resourceUri],
+                    undefined, // error
+                    undefined, // response description
+                    undefined, // location
+                    undefined, // webdav status
+                    propStats
+                );
+                responses.push(response);
+            }
+        }
+
+        // we do NOT want to omit 404's for deleted elements even if prefer: return=minimal is set.
+        // the client needs to know about deleted elements.
+        for (let deleted of changesSinceToken.deleted) {
+            // <D:response>
+            // <D:href>http://webdav.example.com/home/cyrusdaboo/test.doc</D:href>
+            // <D:status>HTTP/1.1 404 Not Found</D:status>
+            // </D:response>
+
+            let response = new WebdavResponse(
+                [new WebdavHref(deleted, undefined)],
+                undefined, // error
+                undefined, // response description
+                undefined, // location
+                new WebdavStatus("HTTP/1.1 404 Not Found"), // webdav status
+                []
+            );
+            responses.push(response);
+        }
+
+        // handle live properties
+        let multistatusResponse = new WebdavMultiStatus(
+            responses,
+            undefined, // response description
+            String(currentSyncToken.href)
+        )
+
+        return pr(ProcessingStatus.MULTI_STATUS, multistatusResponse.serialize(nsStoreSerial), ContentType.XML);
+    }
+
+    handleReportRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): ProcessingResult {
+        let childs = Object.entries(req.body);
+        for (let [childName, _] of childs) {
+            if (childName.endsWith(":addressbook-multiget")) {
+                return this.handleAddressbookMultiget(req, res, headers, userResource);
+            } else if (childName.endsWith(":sync-collection")) {
+                return this.handleSyncCollection(req, res, headers, userResource);
+            }
+        }
+        return pr(ProcessingStatus.BAD_REQUEST);
+    }
+
+    handlePropfindRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): ProcessingResult {
+        let nsStore = new XmlNamespaceStore();
+        let propfind = new WebdavPropfind().deserialize(req.body, new XmlNamespace(""), nsStore);
+        if (nsStore.getNamespaceHref(propfind.ns.nsName) != DAV_NAMESPACE_HREF) {
+            return pr(ProcessingStatus.BAD_REQUEST);
+        }
+
+        let propfindDepth = WebdavPropfindDepth.DINFINITY;
+        let depth = headers.get("depth");
+        if (depth == "0") propfindDepth = WebdavPropfindDepth.D0;
+        if (depth == "1") propfindDepth = WebdavPropfindDepth.D1;
+
+        let nsStoreSerial = new XmlNamespaceStore();
+        nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+        nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
+        nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
+        let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
+
+        let resourcePathCanonical = new WebdavHref(this.resourcePathFromReqPath(req.path), undefined);
+        let element = this.storage.getResource(resourcePathCanonical);
+
+        if (!element) {
+            return pr(ProcessingStatus.NOT_FOUND);
+        }
+
+        let permissions = this.storage.evaluateEffectiveACLOnResource(element, userResource);
+        if (!permissions.includes(EWebdavUserPrivilege.READ)) {
+            let nsStoreErr = new XmlNamespaceStore();
+            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
+            let needPriv = new WebdavNeedPrivileges([
+                new WebdavErrorResource(resourcePathCanonical, new WebdavCurrentUserPrivilege([ EWebdavUserPrivilege.READ ]))
+            ]);
+            let error = new WebdavError(needPriv);
+            return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
+        }
+
+        let resourceChilds = new Map<string, WebdavTreeElement>();
+        this.storage.traverse(element, resourceChilds, propfindDepth, 0);
+
+        let omit404 = headers.has("prefer") && headers.get("prefer") == "return=minimal";
+
+        let responses: WebdavResponse[] = [];
+
+        let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
+
+        for (let child of resourceChilds.values()) {
+            let permissions = this.storage.evaluateEffectiveACLOnResource(child, userResource);
+            if (permissions.includes(EWebdavUserPrivilege.READ)) {
                 let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, child)];
                 let specificProps = child.resource.generateProperties();
                 let deadProperties: WebdavPropertyValue[] = [];
 
                 let allProperties = [...liveProps, ...specificProps, ...deadProperties];
                 allProperties = allProperties.filter(
-                    prop => this.propertyRequested(prop.propertyName, report.type, report.prop!)
+                    prop => this.propertyRequested(prop.propertyName, propfind.type, propfind.prop!)
                 );
 
-                let propfindPropsNotFound = this.propertiesNotFound(report.type, report.prop!, allProperties);
+                let propfindPropsNotFound = this.propertiesNotFound(propfind.type, propfind.prop!, allProperties);
 
                 let propStats: WebdavPropStat[] = [];
 
@@ -419,7 +759,7 @@ export class WebDAVServer {
                     undefined
                 );
                 propStats.push(successfullPropStat);
-                
+
                 if (propfindPropsNotFound.length > 0 && !omit404) {
                     let notFoundPropStat = new WebdavPropStat(
                         new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
@@ -438,249 +778,17 @@ export class WebDAVServer {
                     propStats
                 );
                 responses.push(response);
-            }
-        }
-        // handle live properties
-        let multistatusResponse = new WebdavMultiStatus(
-            responses,
-            undefined // response description
-        )
-
-        let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
-        let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
-        let body = xmlHeader + bodySerialized;
-
-        console.log("REQ-------------", (req as any).rawBody, req.path);
-        console.log("RES-------------", body);
-
-        res.statusMessage = "Multi-Status";
-        res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
-        res.setHeader("Content-Length", body.length)
-        res.status(207).send(
-            body
-        );
-    }
-
-    handleSyncCollection(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
-        let nsStore = new XmlNamespaceStore();
-        let report = new WebdavSyncCollection().deserialize(req.body, new XmlNamespace(""), nsStore);
-        let start = new Date().getTime();
-
-        let nsStoreSerial = new XmlNamespaceStore();
-        nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
-        nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
-        nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
-        let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
-        let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
-        let resource = this.storage.getResource(new WebdavHref(resourcePathCanonical));
-
-        if (!resource || !(resource.resource instanceof WebdavSAddressBook)) {
-            res.status(400).send();
-            return;
-        }
-
-        let syncToken = -1;
-        let invalidToken = false;
-        try {
-            syncToken = WebdavSAddressBook.syncTokenFromUri(new URL(report.syncToken));
-            if (Number.isNaN(syncToken)) {
-                invalidToken = true;
-            }
-        } catch(e) {
-            invalidToken = true;
-        }
-        if (invalidToken) {
-            let nsStoreErr = new XmlNamespaceStore();
-            nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
-            let precond = new WebdavPrecondValidSyncToken();
-            let error = new WebdavError(precond);
-
-            let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
-            let bodySerialized = error.serialize(nsStoreErr);
-            let body = xmlHeader + bodySerialized;
-
-            res.statusMessage = "Forbidden";
-            res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
-            res.setHeader("Content-Length", body.length)
-            res.status(403).send(
-                body
-            );
-
-            return;
-        }
-        
-        let responses: WebdavResponse[] = [];
-        let currentSyncToken = resource.resource.getSyncTokenUri();
-
-        let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource.resource, syncToken);
-
-        let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
-
-        for (let resourceAddedOrModifed of changesSinceToken.addedOrModified) {
-            let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, resourceAddedOrModifed)];
-            let specificProps = resourceAddedOrModifed.resource.generateProperties();
-            let deadProperties: WebdavPropertyValue[] = [];
-
-            let allProperties = [...liveProps, ...specificProps, ...deadProperties];
-            allProperties = allProperties.filter(
-                prop => this.propertyRequested(prop.propertyName, WebdavPropRequestType.PROP, report.prop!)
-            );
-            let propfindPropsNotFound = this.propertiesNotFound(WebdavPropRequestType.PROP, report.prop!, allProperties);
-            let propStats: WebdavPropStat[] = [];
-
-            let successfullPropStat = new WebdavPropStat(
-                new WebdavProperty(allProperties),
-                new WebdavStatus("HTTP/1.1 200 OK"),
-                undefined
-            );
-            propStats.push(successfullPropStat);
-
-            if (propfindPropsNotFound.length > 0) {
-                let notFoundPropStat = new WebdavPropStat(
-                    new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
-                    new WebdavStatus("HTTP/1.1 404 Not Found"),
-                    new WebdavResponseDescription("The requested properties were not found on the server.")
+            } else {
+                let response = new WebdavResponse(
+                    [child.resource.resourceUri],
+                    undefined, // error
+                    undefined, // response description
+                    undefined, // location
+                    new WebdavStatus("HTTP/1.1 403 Forbidden"), // webdav status
+                    []
                 );
-                propStats.push(notFoundPropStat);
+                responses.push(response);
             }
-            let response = new WebdavResponse(
-                [resourceAddedOrModifed.resource.resourceUri],
-                undefined, // error
-                undefined, // response description
-                undefined, // location
-                undefined, // webdav status
-                propStats
-            );
-            responses.push(response);
-        }
-
-        // we do NOT want to omit 404's for deleted elements even if prefer: return=minimal is set.
-        // the client needs to know about deleted elements.
-        for (let deleted of changesSinceToken.deleted) {
-            // <D:response>
-            // <D:href>http://webdav.example.com/home/cyrusdaboo/test.doc</D:href>
-            // <D:status>HTTP/1.1 404 Not Found</D:status>
-            // </D:response>
-
-            let response = new WebdavResponse(
-                [new WebdavHref(deleted)],
-                undefined, // error
-                undefined, // response description
-                undefined, // location
-                new WebdavStatus("HTTP/1.1 404 Not Found"), // webdav status
-                []
-            );
-            responses.push(response);
-        }
-
-        // handle live properties
-        let multistatusResponse = new WebdavMultiStatus(
-            responses,
-            undefined, // response description
-            String(currentSyncToken.href)
-        )
-
-        let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
-        let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
-        let body = xmlHeader + bodySerialized;
-
-        console.log("REQ-------------", (req as any).rawBody, req.path);
-        console.log("RES-------------", body.substring(0, 10000));
-
-        res.statusMessage = "Multi-Status";
-        res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
-        res.setHeader("Content-Length", body.length)
-        res.status(207).send(
-            body
-        );
-    }
-
-    handleReportRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
-        // TODO: Support additional report types
-        let childs = Object.entries(req.body);
-        for (let [childName, child] of childs) {
-            if (childName.endsWith(":addressbook-multiget")) {
-                this.handleAddressbookMultiget(req, res, headers, userResource);
-            } else if (childName.endsWith(":sync-collection")) {
-                this.handleSyncCollection(req, res, headers, userResource);
-            }
-        }
-    }
-
-    handlePropfindRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSResource) {
-        let nsStore = new XmlNamespaceStore();
-        let propfind = new WebdavPropfind().deserialize(req.body, new XmlNamespace(""), nsStore);
-        if (nsStore.getNamespaceHref(propfind.ns.nsName) != DAV_NAMESPACE_HREF) {
-            res.status(400).send();
-            return;
-        }
-
-        let propfindDepth = WebdavPropfindDepth.DINFINITY;
-        let depth = headers.get("depth");
-        if (depth == "0") propfindDepth = WebdavPropfindDepth.D0;
-        if (depth == "1") propfindDepth = WebdavPropfindDepth.D1;
-
-        let nsStoreSerial = new XmlNamespaceStore();
-        nsStoreSerial.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
-        nsStoreSerial.registerNamespace(CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF);
-        nsStoreSerial.registerNamespace(CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF);
-        let rootNamespace = new XmlNamespace(DAV_NAMESPACE);
-        let resourcePathCanonical = this.resourcePathFromReqPath(req.path);
-        let element = this.storage.getResource(new WebdavHref(resourcePathCanonical));
-
-        if (!element) {
-            res.status(404).send();
-            return;
-        }
-
-        let resourceChilds = new Map<string, WebdavTreeElement>();
-        this.storage.traverse(element, resourceChilds, propfindDepth, 0);
-
-        let omit404 = headers.has("prefer") && headers.get("prefer") == "return=minimal";
-
-        let responses: WebdavResponse[] = [];
-
-        let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
-
-        for (let child of resourceChilds.values()) {
-            let liveProps = [...userProps, ...this.generateLiveProperties(userResource, rootNamespace, child)];
-            let specificProps = child.resource.generateProperties();
-            let deadProperties: WebdavPropertyValue[] = [];
-
-            let allProperties = [...liveProps, ...specificProps, ...deadProperties];
-            allProperties = allProperties.filter(
-                prop => this.propertyRequested(prop.propertyName, propfind.type, propfind.prop!)
-            );
-
-            let propfindPropsNotFound = this.propertiesNotFound(propfind.type, propfind.prop!, allProperties);
-
-            let propStats: WebdavPropStat[] = [];
-
-            let successfullPropStat = new WebdavPropStat(
-                new WebdavProperty(allProperties),
-                new WebdavStatus("HTTP/1.1 200 OK"),
-                undefined
-            );
-            propStats.push(successfullPropStat);
-            
-            if (propfindPropsNotFound.length > 0 && !omit404) {
-                let notFoundPropStat = new WebdavPropStat(
-                    new WebdavProperty(propfindPropsNotFound.map(prop => new WebdavPropertyValue(rootNamespace, prop, undefined))),
-                    new WebdavStatus("HTTP/1.1 404 Not Found"),
-                    new WebdavResponseDescription("The requested properties were not found on the server.")
-                );
-                propStats.push(notFoundPropStat);
-            }
-
-            let response = new WebdavResponse(
-                [child.resource.resourceUri],
-                undefined, // error
-                undefined, // response description
-                undefined, // location
-                undefined, // webdav status
-                propStats
-            );
-            responses.push(response);
         }
 
         // handle live properties
@@ -689,18 +797,6 @@ export class WebDAVServer {
             undefined // response description
         )
 
-        let xmlHeader = '<?xml version="1.0" encoding="utf-8" ?>\r\n';
-        let bodySerialized = multistatusResponse.serialize(nsStoreSerial);
-        let body = xmlHeader + bodySerialized;
-
-        console.log("REQ-------------", (req as any).rawBody, req.path);
-        console.log("RES-------------", body.substring(0, 10000));
-
-        res.statusMessage = "Multi-Status";
-        res.setHeader("Content-Type", "application/xml; charset=\"utf-8\"")
-        res.setHeader("Content-Length", body.length)
-        res.status(207).send(
-            body
-        );
+        return pr(ProcessingStatus.MULTI_STATUS, multistatusResponse.serialize(nsStoreSerial), ContentType.XML);
     }
 }

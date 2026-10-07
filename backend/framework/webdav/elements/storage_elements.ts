@@ -142,7 +142,7 @@ export class WebdavSAddressBook extends WebdavSResource {
     }
 
     getSyncTokenUri(): WebdavHref {
-        return new WebdavHref("/sync/" + this.syncToken);
+        return new WebdavHref("/sync/" + this.syncToken, WebdavSResourceType.RESOURCE);
     }
 
     static syncTokenFromUri(url: URL): number {

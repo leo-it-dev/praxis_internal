@@ -39,58 +39,111 @@ export type VCard3Adr = {
     plz: string
 }
 
+class VCardAttribute {
+
+    public static fromLine(line: string) {
+        let name = line.split(":")[0].split(";")[0];
+        let attrGroup = name.includes(".") ? name.split(".")[0] : "";
+        name = name.includes(".") ? name.split(".")[1] : name;
+
+        let value = line.split(":")[1].split(";");
+        const reProp = /;([a-zA-Z0-9_-]+)=([^;:]+)/g;
+        let properties: Record<string, string[]> = {};
+        for (let [_, key, val] of line.matchAll(reProp)) {
+            if (key in properties) {
+                properties[key].push(val);
+            } else {
+                properties[key] = [val];
+            }
+        }
+        let attr = new VCardAttribute(attrGroup, name, value, properties);
+        return attr;
+    }
+
+    constructor(private _attributeGroup: string, private _name: string, private _value: string[], private _properties: Record<string, string[]>) {}
+
+    toString() {
+        let line = (this._attributeGroup != "" ? this._attributeGroup + "." : "") + this._name;
+        for (let [propName, propVal] of Object.entries(this._properties)) {
+            for (let val of propVal) {
+                line += ";" + propName + "=" + val;
+            }
+        }
+        line += ":" + this._value.join(";");
+        return line;
+    }
+
+    get name() {
+        return this._name;
+    }
+    get value() {
+        return this._value;
+    }
+    get properties() {
+        return this._properties;
+    }
+    get attributeGroup() {
+        return this._attributeGroup;
+    }
+}
+
 export class VCard3 {
 
-    constructor(
-        public firstName: string,
-        public surName: string,
-        public fullName: string,
-        public tel: VCard3Tel[],
-        public addr: VCard3Adr[],
-        public uid: string,
-        public photoB64: string | undefined,
-        public note: string | undefined,
-        public prodid: string | undefined,
-        public org: string | undefined
-    ) {}
+    private attributes: VCardAttribute[] = [];
+
+    constructor(attributes: VCardAttribute[])
+    {
+        this.attributes = attributes;
+    }
+
+    public static construct(
+        firstName: string,
+        surName: string,
+        fullName: string,
+        tel: VCard3Tel[],
+        addr: VCard3Adr[],
+        uid: string,
+        photoB64: string | undefined,
+        note: string | undefined,
+        prodid: string | undefined,
+        org: string | undefined
+    ) {
+        let attributes = [];
+        attributes.push(new VCardAttribute("", "BEGIN", ["VCARD"], {}));
+        attributes.push(new VCardAttribute("", "VERSION", ["3.0"], {}));
+        attributes.push(new VCardAttribute("", "N", [surName, firstName, "", "", ""], {}));
+        attributes.push(new VCardAttribute("", "FN", [fullName], {}));
+        attributes.push(...tel.map(t => new VCardAttribute("", "TEL", [t.number], {"TYPE": t.type})));
+        attributes.push(...addr.map(a => new VCardAttribute("", "ADR", ["", "", a.street, a.place, "DE", a.plz, "Germany"], {"TYPE": a.type})));
+        attributes.push(new VCardAttribute("", "UID", [uid], {}));
+        if (photoB64) {
+            let imageFormat = photoB64.split("data:image/")[1].split(";base64,")[0].toUpperCase();
+            let imageBase64 = photoB64.split(";base64,")[1];
+            attributes.push(new VCardAttribute("", "PHOTO", [imageBase64], {"TYPE": [imageFormat], "ENCODING": ["b"]}))
+        }
+        if (prodid) {
+            attributes.push(new VCardAttribute("", "PRODID", [escapeVcardText(prodid)], {}));
+        }
+        if (org) {
+            attributes.push(new VCardAttribute("", "ORG", [org], {}));
+        }
+        if (note) {
+            attributes.push(new VCardAttribute("", "NOTE", [escapeVcardText(note)], {}));
+        }
+        attributes.push(new VCardAttribute("", "END", ["VCARD"], {}));
+        return new VCard3(attributes);
+    }
+
+    private allAttributes() {
+        return this.attributes;
+    }
 
     public toString(): string {
-        let vcard = "BEGIN:VCARD\r\n\
-VERSION:3.0\r\n\
-N:" + this.surName + ";" + this.firstName + ";;;\r\n\
-FN:" + this.fullName + "\r\n";
-
-        for (let tel of this.tel) {
-            let typeConcat = tel.type.join(',');
-            vcard += "TEL;TYPE=" + typeConcat + ":" + tel.number + "\r\n";
+        let vcard = "";
+        for (let attr of this.allAttributes()) {
+            vcard += attr.toString() + "\r\n";
         }
-
-        for (let adr of this.addr) {
-            let typeConcat = adr.type.join(',');
-            vcard += "ADR;TYPE=" + typeConcat + ":;;" + adr.street + ";" + adr.place + ";DE;" + adr.plz + ";Germany" + "\r\n";
-        }
-
-        vcard += "UID:" + this.uid + "\r\n";
-
-        if (this.photoB64) {
-            let imageFormat = this.photoB64.split("data:image/")[1].split(";base64,")[0].toUpperCase();
-            let imageBase64 = this.photoB64.split(";base64,")[1];
-            vcard += "PHOTO;TYPE=" + imageFormat + ";ENCODING=b:" + imageBase64 + "\r\n";
-        }
-
-        if (this.prodid) {
-            vcard += "PRODID:" + escapeVcardText(this.prodid) + "\r\n"
-        }
-
-        if (this.org) {
-            vcard += "ORG:" + this.org + "\r\n"
-        }
-
-        if (this.note) {
-            vcard += "NOTE:" + escapeVcardText(this.note) + "\r\n"
-        }
-        vcard += "END:VCARD\r\n";;
-
+        vcard += "";
         return vcard;
     }
 
@@ -99,15 +152,7 @@ FN:" + this.fullName + "\r\n";
             return undefined;
         }
 
-        let firstName = "", surName = "";
-        let tel: VCard3Tel[] = [];
-        let addr: VCard3Adr[] = [];
-        let uid: string = "";
-        let photoB64: string | undefined = undefined;
-        let note: string = "";
-        let prodid = undefined;
-        let fullName = "";
-        let org = undefined;
+        let attributes: VCardAttribute[] = [];
         let lines = vcard.split("\r\n");
 
         for (let i = 0; i < lines.length; i++) {
@@ -116,64 +161,52 @@ FN:" + this.fullName + "\r\n";
                 let nextLine = lines[++i].match(/ +(.*)/)![1]
                 line += nextLine;
             }
-
-            if (line.startsWith("VERSION:") && line.split("VERSION:")[1] != "3.0") {
-                return undefined;
-            }
-            if (line.startsWith("N:")) {
-                let match = line.match(/N:([^;]*);([^;]*);.*/)
-                if (!match) return undefined;
-                firstName = match[2];
-                surName = match[1];
-            }
-            if (line.startsWith("FN:")) {
-                fullName = line.split("FN:")[1];
-            }
-            if (line.startsWith("TEL;")) {
-                let number = line.split(":")[1];
-                let match = line.split(":")[0].toLowerCase().match(/(type=[^;]+)/g)
-                if (!match) return undefined;
-                let telTypes = match.map(m => m.split("type=")[1]);
-                tel.push({
-                    number: number,
-                    type: (telTypes as (keyof typeof VCard3TelType)[]).map(e => VCard3TelType[e])
-                });
-            }
-            if (line.startsWith("ADR;")) {
-                let match = line.match(/ADR;TYPE=([a-zA-Z]+):;[^;]*;([^;]*);([^;]*);[^;]*;([^;]*);[^;]*/)
-                if (!match) return undefined;
-                addr.push({
-                    type: (match[1].split(",") as (keyof typeof VCard3AdrType)[]).map(e => VCard3AdrType[e]),
-                    street: match[2],
-                    place: match[3],
-                    plz: match[4],
-                });
-            }
-            if (line.startsWith("UID:")) {
-                uid = line.split("UID:")[1];
-            }
-            if (line.startsWith("ORG:")) {
-                org = line.split("ORG:")[1];
-            }
-            if (line.startsWith("PRODID:")) {
-                prodid = unescapeVcardText(line.split("PRODID:")[1]);
-            }
-            if (line.startsWith("PHOTO")) {
-                let value = line.split(":")[1];
-                let conf = line.split(":")[0];
-                let type = conf.match(/TYPE=([a-zA-Z]+)/)?.[1];
-                let abcrop = conf.match(/X-ABCROP-RECTANGLE=([^;:]+)/);
-                console.log(abcrop);
-                photoB64 = "data:image/" + type + ";base64," + value;
-            }
-            if (line.startsWith("NOTE:")) {
-                let match = line.match(/NOTE;(.*)/)
-                if (!match) return undefined;
-                note = unescapeVcardText(line.split("NOTE:")[1]);
+            if (line != "" && line.includes(":")) {
+                let attribute = VCardAttribute.fromLine(line);
+                attributes.push(attribute);
             }
         }
 
-        let vcardOut = new VCard3(firstName, surName, fullName, tel, addr, uid, photoB64, note, prodid, org);
-        return vcardOut;
+        return new VCard3(attributes);
+    }
+
+    get firstName() { return this.attributes.find(a => a.name == "N")?.value[1] ?? ""; }
+    get surName() { return this.attributes.find(a => a.name == "N")?.value[0] ?? ""; }
+    get fullName() { return this.attributes.find(a => a.name == "FN")?.value[0] ?? ""; }
+    get uid() { return this.attributes.find(a => a.name == "UID")?.value[0] ?? ""; }
+    get note() { return unescapeVcardText(this.attributes.find(a => a.name == "NOTE")?.value[0] ?? ""); }
+    get prodid() { return unescapeVcardText(this.attributes.find(a => a.name == "PRODID")?.value[0] ?? ""); }
+    get org() { return this.attributes.find(a => a.name == "ORG")?.value[0] ?? ""; }
+    get photoB64() {
+        let attr = this.attributes.find(a => a.name == "PHOTO");
+        if (attr) {
+           return "data:image/" + attr.properties['TYPE'] + ";base64," + attr.value[0];
+        }
+        return "";
+    }
+
+    get tel() {
+        let tels: VCard3Tel[] = [];
+        let attributes = this.attributes.filter(a => a.name == "TEL");
+        for (let attr of attributes) {
+            tels.push({
+                number: attr.value[0],
+                type: attr.properties["TYPE"].map(t => t.split(",").map(t => VCard3TelType[(t as keyof typeof VCard3TelType)])).flat()
+            });
+        }
+        return tels;
+    }
+    get addr() {
+        let tels: VCard3Adr[] = [];
+        let attributes = this.attributes.filter(a => a.name == "ADR");
+        for (let attr of attributes) {
+            tels.push({
+                street: attr.value[2],
+                place: attr.value[3],
+                plz: attr.value[5],
+                type: attr.properties["TYPE"].map(t => t.split(",").map(t => VCard3AdrType[(t as keyof typeof VCard3AdrType)])).flat()
+            });
+        }
+        return tels;
     }
 }
