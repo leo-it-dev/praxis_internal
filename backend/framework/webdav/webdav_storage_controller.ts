@@ -1,3 +1,4 @@
+import { Logger } from "winston";
 import { EWebdavUserPrivilege, WebdavSResourceType } from "../../../api_common/generic_types/vcard";
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from "./elements/storage_elements";
 import { WebdavHref, WebdavPropfindDepth } from "./elements/xml/webdav_xmlelements";
@@ -9,11 +10,14 @@ export interface IWebdavStorageDirty {
 
 export class WebdavStorageController implements IWebdavStorageDirty {
 
+    constructor(private logger: Logger) {}
+
     private backendStorage: Map<WebdavHref, WebdavStorageInterface> = new Map();
 
     public registerStorageBackend(addressBookPath: WebdavHref, backend: WebdavStorageInterface) {
         this.backendStorage.set(addressBookPath, backend);
         backend.registerMarkDirtyCallback(this);
+        this.logger.info("WebDAV server registered new storage mount point", {path: addressBookPath.path, backendType: backend.constructor.name});
     }
 
     public traverse(tree: WebdavTreeElement, out: Map<string, WebdavTreeElement>, depth: WebdavPropfindDepth, currentDepth: number) {
@@ -66,6 +70,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
                 resource.updateSyncToken(syncToken);
             }
         }
+        // this.logger.info("WebDAV server detected change in data, forced sync token update!", {origin: resource.resource.resourceUri.path, newToken: syncToken});
     }
 
     private traverseChildsFindNewestChange(tree: WebdavTreeElement, newestChange: number): number {
@@ -88,7 +93,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         return Math.max(newestChange, newestDelete);
     }
 
-    public async registerResource(parent: WebdavTreeElement, resource: WebdavSResource): Promise<WebdavTreeElement> {
+    public async registerResource(parent: WebdavTreeElement, resource: WebdavSResource, inhibitLog: boolean = false): Promise<WebdavTreeElement> {
         let storage = this.getStorage(resource.resourceUri);
 
         let treeElement: WebdavTreeElement = {
@@ -102,12 +107,38 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         if (resource instanceof WebdavSContact) {
             this.updateSyncTokens(treeElement, resource.changed);
         }
+        if (!inhibitLog) {
+            this.logger.info("WebDAV server registered new resource!", {path: resource.resourceUri.path, resourceType: resource.type.join(",")});
+        }
         return treeElement;
     }
 
-    public async registerDeletedCustomer(resource: string, deleted: number) {
+    public async registerResourcesBulk(parent: WebdavTreeElement, resources: WebdavSResource[]): Promise<void> {
+        if (resources.length == 0) {
+            return;
+        }
+        for (let resource of resources) {
+            await this.registerResource(parent, resource, true);
+        }
+        this.logger.info("WebDAV server registered new resources!", {parent: parent.resource.resourceUri.path, count: resources.length, firstResourceType: resources[0].type.join(",")});
+    }
+    
+    public async registerDeletedCustomer(resource: string, deleted: number, inhibitLog: boolean = false) {
         let storage = this.getStorage(new WebdavHref(resource, WebdavSResourceType.RESOURCE));
         await storage.registerDeletedCustomer(resource, deleted);
+        if (!inhibitLog) {
+            this.logger.info("WebDAV server registered deleted resource!", {path: resource, deletedToken: deleted});
+        }
+    }
+
+    public async registerDeletedCustomersBulk(resources: {resource: string, deleted: number}[]) {
+        if (resources.length == 0) {
+            return;
+        }
+        for (let resource of resources) {
+            await this.registerDeletedCustomer(resource.resource, resource.deleted, true);
+        }
+        this.logger.info("WebDAV server registered multiple deleted resources!", {count: resources.length, firstItem: resources[0].resource, firstDeleteTime: resources[0].deleted});
     }
 
     public getResource(path: WebdavHref): WebdavTreeElement | undefined {
@@ -138,6 +169,7 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         if (resource.resource instanceof WebdavSContact) {
             await storage.registerDeletedCustomer(resource.resource.resourceUri.path, deleted);
         }
+        this.logger.info("WebDAV server dropped resource!", {path: resource.resource.resourceUri.path, deletedToken: deleted});
         this.updateSyncTokens(resource, deleted);
     }
 

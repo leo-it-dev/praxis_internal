@@ -13,8 +13,8 @@ import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV
 import { VCard3 } from './vcard';
 import { WebdavStorageController } from './webdav_storage_controller';
 import { WebdavTreeElement } from './webdav_storage_interface';
+import { Logger } from 'winston';
 
-let logger = getLogger('webdav-memory-server');
 const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
 
 export function getWebdavServeDomain() {
@@ -22,7 +22,15 @@ export function getWebdavServeDomain() {
 }
 
 enum ProcessingStatus {
-    SUCCESS, SUCCESS_NO_CONTENT, CREATED, NOT_FOUND, FORBIDDEN, PRECONDITION_FAILED, BAD_REQUEST, MULTI_STATUS, UNAUTHORIZED
+    SUCCESS = "SUCCESS", 
+    SUCCESS_NO_CONTENT = "SUCCESS_NO_CONTENT", 
+    CREATED = "CREATED", 
+    NOT_FOUND = "NOT_FOUND", 
+    FORBIDDEN = "FORBIDDEN", 
+    PRECONDITION_FAILED = "PRECONDITION_FAILED", 
+    BAD_REQUEST = "BAD_REQUEST", 
+    MULTI_STATUS = "MULTI_STATUS", 
+    UNAUTHORIZED = "UNAUTHORIZED"
 }
 
 enum ContentType {
@@ -48,7 +56,7 @@ export class WebDAVServer {
     private app?: express.Express;
     private storage: WebdavStorageController;
 
-    constructor(storageController: WebdavStorageController) {
+    constructor(storageController: WebdavStorageController, private logger: Logger) {
         this.storage = storageController;
 
         this.app = express();
@@ -280,12 +288,12 @@ export class WebDAVServer {
             return;
         }
 
-        console.log("")
-        console.log("")
-        console.log("")
-        console.log("")
-        console.log("----  Headers: ", req.body, req.headers, req.path);
-        console.log("REQ-------------", (req as any).rawBody, req.path);
+        // console.log("")
+        // console.log("")
+        // console.log("")
+        // console.log("")
+        // console.log("----  Headers: ", req.body, req.headers, req.path);
+        // console.log("REQ-------------", (req as any).rawBody, req.path);
 
         let result: ProcessingResult | Promise<ProcessingResult> = { status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML };
         let resultResolved: ProcessingResult;
@@ -309,7 +317,7 @@ export class WebDAVServer {
                 result = this.handlePutRequest(req, res, headers, userResource);
                 break;
             default:
-                this.sendResponse(res, { status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML })
+                result = pr(ProcessingStatus.BAD_REQUEST)
                 break;
         }
 
@@ -319,9 +327,10 @@ export class WebDAVServer {
             resultResolved = result;
         }
 
-        if ('body' in result) {
-            console.log("RES-------------", resultResolved.body.substring(0, 10000));
-        }
+        // console.log("RES-------------", resultResolved.body.substring(0, 10000));
+
+        this.logger.info("WebDAV server handled request!", {path: req.path, method: req.method, resultStatus: resultResolved.status, resultBodyLength: resultResolved.body.length});
+
         this.sendResponse(res, resultResolved);
         next();
     }

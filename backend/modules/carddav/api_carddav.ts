@@ -33,6 +33,8 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
                 this.deletedVcards.set(vcard.commonId, vcard.deleted);
             }
         }
+
+        await this.startContactCardDavServer();
     }
 
     permissionRequired(): UserPermission | undefined {
@@ -204,9 +206,7 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
         return carddavAdBook.resourceUri.path + commonId + ".vcf"; 
     }
 
-    async startTestWebDAV() {
-        let carddavApi = getApiModule(ApiModuleCarddav)!;
-
+    async startContactCardDavServer() {
         // Create directory structure
         // ---- root
         let rootResourceUri = new WebdavHref("/", WebdavSResourceType.COLLECTION);
@@ -235,9 +235,9 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
         let readonlyAddressBookResource =   new WebdavSAddressBook(readableAddressBookUri,undefined, ACL_USER_READ_ONLY, "Pegasus-Mirror");
 
         // ---- initialize our storage backend and mount readonly / writable disk backed storage provider
-        let storageController = new WebdavStorageController();
+        let storageController = new WebdavStorageController(this.logger());
         let memoryStore = new WebdavMemoryStorage(rootResource);
-        let entityStore = new WebdavEntityStorage(writableAddressBookResource, carddavApi);
+        let entityStore = new WebdavEntityStorage(writableAddressBookResource, this);
         storageController.registerStorageBackend(rootResourceUri, memoryStore);
         storageController.registerStorageBackend(writableAddressBookUri, entityStore);
 
@@ -256,12 +256,11 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
         let resources = (await moduleEntities!.getCustomerEntries())?.map(entity => this.carddavContactFromEntity(entity, readonlyAddressBookResource));
         let deletedResources = (await moduleEntities!.getDeletedCustomerEntries());
 
-        for (let resource of resources) {
-            await storageController.registerResource(carddavAddrBook, resource);
-        }
-        for (let deleted of deletedResources) {
-            await storageController.registerDeletedCustomer(new WebdavHref(this.carddavPathFromCommonId(deleted.commonId, readonlyAddressBookResource), WebdavSResourceType.RESOURCE).path, deleted.deleted);
-        }
+        await storageController.registerResourcesBulk(carddavAddrBook, resources);
+        await storageController.registerDeletedCustomersBulk(deletedResources.map(r => ({
+            resource: new WebdavHref(this.carddavPathFromCommonId(r.commonId, readonlyAddressBookResource), WebdavSResourceType.RESOURCE).path,
+            deleted: r.deleted
+        })));
 
         // ---- detect changes in the entity api's customer list and write changes to our carddav server.
         let oThis =this;
@@ -292,6 +291,6 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
             },
         });
 
-        new WebDAVServer(storageController);
+        new WebDAVServer(storageController, this.logger());
     }
 }
