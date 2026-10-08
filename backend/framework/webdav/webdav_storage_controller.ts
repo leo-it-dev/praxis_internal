@@ -91,10 +91,6 @@ export class WebdavStorageController implements IWebdavStorageDirty {
     public async registerResource(parent: WebdavTreeElement, resource: WebdavSResource): Promise<WebdavTreeElement> {
         let storage = this.getStorage(resource.resourceUri);
 
-        if(resource.type.includes(WebdavSResourceType.COLLECTION) && !resource.resourceUri.href.endsWith("/")) {
-            resource.resourceUri.href += "/";
-        }
-
         let treeElement: WebdavTreeElement = {
             childs: [],
             parent: parent,
@@ -109,9 +105,9 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         return treeElement;
     }
 
-    public registerDeletedCustomer(resource: string, deleted: number) {
+    public async registerDeletedCustomer(resource: string, deleted: number) {
         let storage = this.getStorage(new WebdavHref(resource, WebdavSResourceType.RESOURCE));
-        storage.registerDeletedCustomer(resource, deleted);
+        await storage.registerDeletedCustomer(resource, deleted);
     }
 
     public getResource(path: WebdavHref): WebdavTreeElement | undefined {

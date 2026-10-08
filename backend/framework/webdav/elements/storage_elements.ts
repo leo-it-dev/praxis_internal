@@ -56,14 +56,16 @@ export class WebdavSPrincipal extends WebdavSResource {
         public content: Uint8Array | undefined,
         public principalUsername: string,
         public principalPassword: string,
-        public acl: Map<WebdavHref, EWebdavUserPrivilege[]> | undefined
+        public acl: Map<WebdavHref, EWebdavUserPrivilege[]> | undefined,
+        public addressbookHome: WebdavHref
     ) {
         super(resourceUri, [WebdavSResourceType.PRINCIPAL], content, acl);
     }
 
     generateProperties(): WebdavPropertyValue[] {
         return [
-            new WebdavPropertyValue(new XmlNamespace(DAV_NAMESPACE), "displayname", new TextEncoder().encode(this.principalUsername))
+            new WebdavPropertyValue(new XmlNamespace(DAV_NAMESPACE), "displayname", new TextEncoder().encode(this.principalUsername)),
+            new WebdavPropertyValue(new XmlNamespace(CARDDAV_NAMESPACE), "addressbook-home-set", this.addressbookHome)
         ];
     }
 }

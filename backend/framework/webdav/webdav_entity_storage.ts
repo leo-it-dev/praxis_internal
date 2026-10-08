@@ -19,7 +19,8 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 entity.vcard != "" ? new TextEncoder().encode(entity.vcard) : undefined,
                 entity.principalUsername, 
                 entity.principalPassword, 
-                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined
+                entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined,
+                new WebdavHref(entity.addressbookHome, WebdavSResourceType.COLLECTION)
             );
             return principal;
         } else if (entity.internalType == "ADDRESSBOOK") {
@@ -68,7 +69,8 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 displayName: "",
                 changed: 0, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
-                internalType: "PRINCIPAL"
+                internalType: "PRINCIPAL",
+                addressbookHome: resource.addressbookHome.path
             }
             return vcard;
         } else if (resource instanceof WebdavSAddressBook) {
@@ -82,7 +84,8 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 displayName: resource.displayName,
                 changed: 0, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
-                internalType: "ADDRESSBOOK"
+                internalType: "ADDRESSBOOK",
+                addressbookHome: ""
             }
             return addressBook;
         } else if (resource instanceof WebdavSContact) {
@@ -96,7 +99,8 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 displayName: "",
                 changed: resource.changed, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
-                internalType: "CONTACT"
+                internalType: "CONTACT",
+                addressbookHome: ""
             }
             return contact;
         } else if (resource instanceof WebdavSResource) {
@@ -110,7 +114,8 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 displayName: "",
                 changed: 0, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
-                internalType: "RESOURCE"
+                internalType: "RESOURCE",
+                addressbookHome: ""
             }
             return res;
         }

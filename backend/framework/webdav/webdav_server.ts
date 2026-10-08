@@ -383,7 +383,6 @@ export class WebDAVServer {
         if (userResource instanceof WebdavSPrincipal) {
             props.push(new WebdavPropertyValue(parentNS, "current-user-principal", userResource.resourceUri))
         }
-        props.push(new WebdavPropertyValue(new XmlNamespace(CARDDAV_NAMESPACE), "addressbook-home-set", new WebdavHref("/ab/", WebdavSResourceType.COLLECTION)))
         return props;
     }
 

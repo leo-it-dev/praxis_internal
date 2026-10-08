@@ -44,7 +44,8 @@ export type IntranetVcardChunk = DeletableChunk & {
     principalPassword: string,
     acl: Map<string, EWebdavUserPrivilege[]>,
     displayName: string,
-    internalType: string
+    internalType: string,
+    addressbookHome: string,
 }
 
 export type Vcard = CombinedEntity & IntranetVcardChunk;
@@ -58,5 +59,6 @@ export const EMPTY_VCARD: Vcard = {
     principalUsername: "",
     acl: new Map(),
     displayName: "",
-    internalType: ""
+    internalType: "",
+    addressbookHome: ""
 }

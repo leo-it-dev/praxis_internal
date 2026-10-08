@@ -85,16 +85,17 @@ export class QsApiHandler {
 
     checkAndRenewAccessToken(): Promise<void> {
         return new Promise((res, rej) => {
-            const accessTokenStillValid = this.accessToken && this.accessToken.isTokenStillValid();
+            let at = this.accessToken;
+            const accessTokenStillValid = at && at.isTokenStillValid();
             if (accessTokenStillValid) {
-                this.logger.info("Checked QS access token validity duration!", {duration: this.accessToken.getExpirationTimeString()});
+                this.logger.info("Checked QS access token validity duration!", {duration: at.getExpirationTimeString()});
                 res();
             } else {
-                if (this.accessToken)
-                    this.logger.warn("Checked QS access token. Token expired. We now request a new token!", {expirationTime: this.accessToken.getExpirationTimeString()});
+                if (at)
+                    this.logger.warn("Checked QS access token. Token expired. We now request a new token!", {expirationTime: at.getExpirationTimeString()});
                 else
                     this.logger.info("Requesting initial access token!");
-    
+
                 this.renewAccessToken().then(() => {
                     this.logger.info("We got a new QS access token!");
                     res();
@@ -109,7 +110,7 @@ export class QsApiHandler {
     sendAuthenticatedPing() {
         const pingApi = new vetproof.PingApi(this.client);
         this.checkAndRenewAccessToken().then(() => {
-            pingApi.pingGet({}, (error, data, response) => {
+            pingApi.pingGet({}, (error: any, data: any, response: any) => {
                 this.logger.info("Sent ping to QS!", {error: error, data: data, response: response});
             });
         }).catch((err) => {
@@ -136,7 +137,7 @@ export class QsApiHandler {
             });
             return { error: undefined, response: data };
         } catch(err) {
-            return { error: err, response: undefined };
+            return { error: String(err), response: undefined };
         }
     }
 
@@ -215,7 +216,7 @@ export class QsApiHandler {
 
     postDrugReport(drugReport: DrugReport, failureIsErrorLevel: boolean = true): Promise<string> {
         return new Promise<string>((res, rej) => { // Don't convert to function reference! Somehow 'service' field is not sent then.
-            let logFailure = (message, ...args) => {
+            let logFailure = (message: string, ...args: any) => {
                 if (failureIsErrorLevel) {
                     this.logger.error(message, ...args);
                 } else {
