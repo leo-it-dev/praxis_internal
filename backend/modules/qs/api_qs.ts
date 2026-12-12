@@ -1,5 +1,5 @@
 import { Mutex } from 'async-mutex';
-import { ApiInterfaceDrugsOut, ApiInterfaceFarmersOut, ApiInterfacePutPrescriptionRowsIn, castReportReadbackFromVeterinaryDocumentData, DrugReport, DrugReportApiReadback, Farmer } from '../../../api_common/api_qs';
+import { ApiInterfaceFarmersOut, ApiInterfacePutPrescriptionRowsIn, castReportReadbackFromVeterinaryDocumentData, DrugReport, DrugReportApiReadback, Farmer } from '../../../api_common/api_qs';
 import { ApiInterfaceEmptyIn, ApiInterfaceEmptyOut } from '../../../api_common/backend_call';
 import { Business } from '../../../api_common/generic_types/business';
 import { Customer } from '../../../api_common/generic_types/customer';
@@ -8,10 +8,9 @@ import { UserPermission } from '../../../api_common/permission_types';
 import { QsFarmerAnimalAgeUsageGroup } from '../../../api_common/qs/qs-farmer-production-age-mapping';
 import { QsFarmerProductionCombination } from '../../../api_common/qs/qs-farmer-production-combinations';
 import { ApiModuleAuthorized } from '../../api_module';
-import { performPatches } from '../../ext_config_patcher';
 import { getApiModule, getRepeatedScheduler } from '../../index';
 import { getLogger } from '../../logger';
-import { sleep, sum } from '../../utilities/utilities';
+import { sleep } from '../../utilities/utilities';
 import { ApiModuleEntities } from '../entities/api_entities';
 import { ApiModuleLdapQuery } from '../ldapquery/api_ldapquery';
 import { QsApiHandler } from './qsapi_handler';
@@ -50,14 +49,6 @@ export class ApiModuleQs extends ApiModuleAuthorized {
 
     moduleInitialized(): void {
         this.moduleEntities = getApiModule(ApiModuleEntities)!;
-    }
-
-    initializeDrugSources() {
-        performPatches([
-            // /etc/odbc.ini and /opt/Unify/SQLBase/sql.ini contain placeholders as part of the installation process.
-            // create a backup of the placeholder file variants and resolve all placeholders with the <movetaOdbcConnection> configuration section.
-            {configurationBase: "movetaOdbcConnection", patchPaths: ["/etc/odbc.ini", "/opt/Unify/SQLBase/sql.ini"]}
-        ]);
     }
 
     permissionRequired(): UserPermission | undefined {
@@ -133,7 +124,6 @@ export class ApiModuleQs extends ApiModuleAuthorized {
     async updateDrugs(finished: () => void) {
         const inst = this;
         this.logger().info("Scheduled update of internal databases of reportable drugs!");
-        this.initializeDrugSources();
         this.logger().info("Received all drugs, starting reportability check of approval numbers of primary drug list!");
         this.verifyReportabilityOfDrugList(await this.moduleEntities.getDrugEntities()).then(() => {
             finished();

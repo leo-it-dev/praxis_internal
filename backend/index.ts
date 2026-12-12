@@ -22,6 +22,7 @@ import { ApiModuleNews } from './modules/news/api_news';
 import { ApiModuleQs } from './modules/qs/api_qs';
 import { ApiModuleTravelExpenses } from './modules/travel-expenses/api_travel-expenses';
 import { ApiModuleCarddav } from './modules/carddav/api_carddav';
+import { performPatches } from './ext_config_patcher';
 
 const isMain = require.main === module;
 
@@ -115,6 +116,13 @@ export async function startup(modules: (typeof ApiModule)[] | undefined) {
 
     const filePathFrontend = deploymentType == DeploymentType.PRODUCTION ? filePathFrontendDepl : filePathFrontendDev;
     const app = express();
+
+    // patch external configuration
+    performPatches([
+        // /etc/odbc.ini and /opt/Unify/SQLBase/sql.ini contain placeholders as part of the installation process.
+        // create a backup of the placeholder file variants and resolve all placeholders with the <movetaOdbcConnection> configuration section.
+        {configurationBase: "movetaOdbcConnection", patchPaths: ["/etc/odbc.ini", "/opt/Unify/SQLBase/sql.ini"]}
+    ]);
 
     moduleLogger.info("started server");
     let apiModules = [
