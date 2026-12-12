@@ -1,17 +1,29 @@
 <app-sync-online-controller #syncController [offlineStore]="offlineModuleStore" (applyOfflineEntry)="applyOfflineEntry($event)" (unloadOfflineEntry)="unloadOfflineEntry()" (commitSynchronizeEntry)="commitSynchronizeEntry($event)" [pageInitFinished]="pageInitFinished.asObservable()"></app-sync-online-controller>
 
+@if(this.submitImageToCustomerOverlayShown) {
+    <!-- Overlay shown once the user clicks the hint to submit the vcard's image to the customer's image -->
+    <app-blockingoverlay overlayTitle="Bild ins System übernehmen" subtitle="Möchtest du das Bild dieser Visitenkarte als Bild des entsprechenden Kunden ins System übernehmen?" [buttons] = this.submitImageToCustomerOverlayButtons (selectionMade)="this.submitVcardImageToCustomer($event)"></app-blockingoverlay>
+}
+
 <form [formGroup]="dropdownFormGroup" #customerForm> <!-- [class.valid]="customerFormGroup.valid" -->
     <div id="searchController">
         <h5>Kombinierten Kundenstamm aus Moveta Pegasus & Intranet durchsuchen und bearbeiten:</h5>
         <div id="entityTypeSelector">
             <button (click)="this.selectCustomers()" [disabled]="this.isCustomersSelected() || this.currentSyncEntry !== undefined"><img src="/images/farmer.svg" />Kunden</button>
+            <button (click)="this.selectPatient()" [disabled]="this.isPatientsSelected() || this.currentSyncEntry !== undefined"><img src="/images/cow.svg" />Patienten</button>
             <button (click)="this.selectBusinesses()" [disabled]="this.isBusinessSelected() || this.currentSyncEntry !== undefined" ><img src="/images/farm.svg" />Betriebe</button>
             <button (click)="this.selectDrugs()" [disabled]="this.isDrugsSelected() || this.currentSyncEntry !== undefined"><img src="/images/vacine.svg" />Arzneien</button>
+            <button (click)="this.selectVcards()" [disabled]="this.isVcardsSelected() || this.currentSyncEntry !== undefined"><img src="/images/vcard.svg" />Kontakte</button>
 
             @if(this.isCustomersSelected()) {
                 <app-search-dropdown #customerSearchDropdown placeholder="Kunde suchen..." [items]="this.customerList()"
                     [serial]="this.customerSerializer" [formControl]="dropdownFormGroup.controls.customerDropdown"
                     (itemSelectedEvent)="customerSelected($event)"></app-search-dropdown>
+            }
+            @if(this.isPatientsSelected()) {
+                <app-search-dropdown #patientSearchDropdown placeholder="Patient suchen..." [items]="this.patientList()"
+                    [serial]="this.patientSerializer" [formControl]="dropdownFormGroup.controls.patientDropdown"
+                    (itemSelectedEvent)="patientSelected($event)"></app-search-dropdown>
             }
             @if(this.isBusinessSelected()) {
                 <app-search-dropdown #businessSearchDropdown placeholder="Betrieb suchen..." [items]="this.businessList()"
@@ -23,10 +35,24 @@
                     [serial]="this.drugSerializer" [formControl]="dropdownFormGroup.controls.drugDropdown"
                     (itemSelectedEvent)="drugSelected($event)"></app-search-dropdown>
             }
+            @if(this.isVcardsSelected()) {
+                <app-search-dropdown #vcardSearchDropdown placeholder="Kontakte suchen..." [items]="this.vcardListFiltered()"
+                    [serial]="this.vcardSerializer" [formControl]="dropdownFormGroup.controls.vcardDropdown"
+                    (itemSelectedEvent)="vcardSelected($event?.vcard)"></app-search-dropdown>
+            }
+        </div>
+
+        <div id="filter">
+            @if(this.isVcardsSelected()) {
+                <div>
+                    <input #filterUnionCustomers type="checkbox" id="filterUnionCustomers" [formControl]="dropdownFormGroup.controls.filterVcardMustCorrespondToCustomer">
+                    Nur bearbeitete Kunden anzeigen
+                </div>
+            }
         </div>
     </div>
 
-    @if(isMergeConflictCustomerGUIshown() || isMergeConflictBusinessGUIshown() || isMergeConflictDrugGUIshown()) {
+    @if(isMergeConflictCustomerGUIshown() || isMergeConflictBusinessGUIshown() || isMergeConflictDrugGUIshown() || isMergeConflictVcardGUIshown() || isMergeConflictPatientGUIshown()) {
         <div id="mergeConflictNotice">Merge-Konflikt zwischen Server und lokalen Änderungen
             <h5>Auf dem Server existieren Änderungen an dieser Entität welche im Konflikt mit deinen lokalen Änderungen stehen.</h5>
             <h5>Folgend kannst Du die Änderungen vergleichen und dann den Serverstand mit deiner Version überschreiben.</h5>
@@ -34,60 +60,152 @@
     }
 
     @if(this.isCustomersSelected()) {
-        <div id="conflict-container" [class.conflictExists]="isMergeConflictCustomerGUIshown()">
-            <div>
-                @if(isMergeConflictCustomerGUIshown()) {
-                    <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
-                }
-                <app-entity-customer [formControl]="dropdownFormGroup.controls.customerEntity" [class.small]="isMergeConflictCustomerGUIshown()"></app-entity-customer>
-            </div>
-            @if(isMergeConflictCustomerGUIshown()) {
+        @if (this.customerLoaded() != null) {
+            <div id="conflict-container" [class.compareExists]="isMergeConflictCustomerGUIshown()">
                 <div>
-                    <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
-                    <app-entity-customer [formControl]="dropdownFormGroup.controls.mergeConflictCustomerServer" class="small" [compareCustomer]="this.customerLoaded"></app-entity-customer>
+                    @if(isMergeConflictCustomerGUIshown()) {
+                        <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
+                    }
+                    <app-entity-customer [formControl]="dropdownFormGroup.controls.customerEntity" [class.small]="isMergeConflictCustomerGUIshown()"></app-entity-customer>
                 </div>
-            }
-        </div>
-        <button class="actionButton" [disabled]="!dropdownFormGroup.controls.customerEntity.valid || !dropdownFormGroup.controls.customerEntity.dirty" (click)="storeCustomer()">
-            {{this.getSessionService().isOnlineSession() ? (isMergeConflictCustomerGUIshown() ? "Meinen Stand auf dem Server speichern" : "Änderungen übermitteln") : "Änderungen lokal speichern"}}
-        </button>
+                @if(isMergeConflictCustomerGUIshown()) {
+                    <div>
+                        <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
+                        <app-entity-customer [formControl]="dropdownFormGroup.controls.mergeConflictCustomerServer" class="small" [compareCustomer]="this.customerLoaded"></app-entity-customer>
+                    </div>
+                }
+            </div>
+            <button class="actionButton" [disabled]="!dropdownFormGroup.controls.customerEntity.valid || !dropdownFormGroup.controls.customerEntity.dirty" (click)="storeCustomer()">
+                {{this.getSessionService().isOnlineSession() ? (isMergeConflictCustomerGUIshown() ? "Meinen Stand auf dem Server speichern" : "Änderungen übermitteln") : "Änderungen lokal speichern"}}
+            </button>
+        } @else {
+            <div id="centered-no-loaded">
+                <img src="/images/farmer.svg">
+                Kein Kunde ausgewählt
+            </div>
+        }
+    }
+    @if(this.isPatientsSelected()) {
+        @if (this.patientLoaded() != null) {
+            <div id="conflict-container" [class.compareExists]="isMergeConflictPatientGUIshown()">
+                <div>
+                    @if(isMergeConflictPatientGUIshown()) {
+                        <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
+                    }
+                    <app-entity-patient [formControl]="dropdownFormGroup.controls.patientEntity" [class.small]="isMergeConflictPatientGUIshown()"></app-entity-patient>
+                </div>
+                @if(isMergeConflictPatientGUIshown()) {
+                    <div>
+                        <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
+                        <app-entity-patient [formControl]="dropdownFormGroup.controls.mergeConflictPatientServer" class="small" [comparePatient]="this.patientLoaded"></app-entity-patient>
+                    </div>
+                }
+            </div>
+            <button class="actionButton" [disabled]="!dropdownFormGroup.controls.patientEntity.valid || !dropdownFormGroup.controls.patientEntity.dirty || !isEditablePatientGUIshown()" (click)="storePatient()">
+                {{this.getSessionService().isOnlineSession() ? (isMergeConflictBusinessGUIshown() ? "Meinen Stand auf dem Server speichern" : "Änderungen übermitteln") : "Änderungen lokal speichern"}}
+            </button>
+        } @else {
+            <div id="centered-no-loaded">
+                <img src="/images/cow.svg">
+                Kein Patient ausgewählt
+            </div>
+        }
     }
     @if(this.isBusinessSelected()) {
-        <div id="conflict-container" [class.conflictExists]="isMergeConflictBusinessGUIshown()">
-            <div>
-                @if(isMergeConflictBusinessGUIshown()) {
-                    <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
-                }
-                <app-entity-business [formControl]="dropdownFormGroup.controls.businessEntity" [class.small]="isMergeConflictBusinessGUIshown()"></app-entity-business>
-            </div>
-            @if(isMergeConflictBusinessGUIshown()) {
+        @if (this.businessLoaded() != null) {
+            <div id="conflict-container" [class.compareExists]="isMergeConflictBusinessGUIshown()">
                 <div>
-                    <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
-                    <app-entity-business [formControl]="dropdownFormGroup.controls.mergeConflictBusinessServer" class="small" [compareBusiness]="this.businessLoaded"></app-entity-business>
+                    @if(isMergeConflictBusinessGUIshown()) {
+                        <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
+                    }
+                    <app-entity-business [formControl]="dropdownFormGroup.controls.businessEntity" [class.small]="isMergeConflictBusinessGUIshown()"></app-entity-business>
                 </div>
-            }
-        </div>
-        <button class="actionButton" [disabled]="!dropdownFormGroup.controls.businessEntity.valid || !dropdownFormGroup.controls.businessEntity.dirty || !isEditableBusinessGUIshown()" (click)="storeBusiness()">
-            {{this.getSessionService().isOnlineSession() ? (isMergeConflictBusinessGUIshown() ? "Meinen Stand auf dem Server speichern" : "Änderungen übermitteln") : "Änderungen lokal speichern"}}
-        </button>
+                @if(isMergeConflictBusinessGUIshown()) {
+                    <div>
+                        <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
+                        <app-entity-business [formControl]="dropdownFormGroup.controls.mergeConflictBusinessServer" class="small" [compareBusiness]="this.businessLoaded"></app-entity-business>
+                    </div>
+                }
+            </div>
+            <button class="actionButton" [disabled]="!dropdownFormGroup.controls.businessEntity.valid || !dropdownFormGroup.controls.businessEntity.dirty || !isEditableBusinessGUIshown()" (click)="storeBusiness()">
+                {{this.getSessionService().isOnlineSession() ? (isMergeConflictBusinessGUIshown() ? "Meinen Stand auf dem Server speichern" : "Änderungen übermitteln") : "Änderungen lokal speichern"}}
+            </button>
+        } @else {
+            <div id="centered-no-loaded">
+                <img src="/images/farm.svg">
+                Kein Betrieb ausgewählt
+            </div>
+        }
     }
     @if(this.isDrugsSelected()) {
-        <div id="conflict-container" [class.conflictExists]="isMergeConflictDrugGUIshown()">
-            <div>
-                @if(isMergeConflictDrugGUIshown()) {
-                    <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
-                }
-                <app-entity-drug [formControl]="dropdownFormGroup.controls.drugEntity" [class.small]="isMergeConflictDrugGUIshown()"></app-entity-drug>
-            </div>
-            @if(isMergeConflictDrugGUIshown()) {
+        @if (this.drugLoaded() != null) {
+            <div id="conflict-container" [class.compareExists]="isMergeConflictDrugGUIshown()">
                 <div>
-                    <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
-                    <app-entity-drug [formControl]="dropdownFormGroup.controls.mergeConflictDrugServer" class="small" [compareDrug]="this.drugLoaded"></app-entity-drug>
+                    @if(isMergeConflictDrugGUIshown()) {
+                        <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
+                    }
+                    <app-entity-drug [formControl]="dropdownFormGroup.controls.drugEntity" [class.small]="isMergeConflictDrugGUIshown()"></app-entity-drug>
                 </div>
-            }
-        </div>
-        <button class="actionButton" [disabled]="!dropdownFormGroup.controls.drugEntity.valid || !dropdownFormGroup.controls.drugEntity.dirty || !isEditableDrugGUIshown()" (click)="storeDrug()">
-            {{this.getSessionService().isOnlineSession() ? (isMergeConflictDrugGUIshown() ? "Meinen Stand auf dem Server speichern" : "Änderungen übermitteln") : "Änderungen lokal speichern"}}
-        </button>
+                @if(isMergeConflictDrugGUIshown()) {
+                    <div>
+                        <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
+                        <app-entity-drug [formControl]="dropdownFormGroup.controls.mergeConflictDrugServer" class="small" [compareDrug]="this.drugLoaded"></app-entity-drug>
+                    </div>
+                }
+            </div>
+            <button class="actionButton" [disabled]="!dropdownFormGroup.controls.drugEntity.valid || !dropdownFormGroup.controls.drugEntity.dirty || !isEditableDrugGUIshown()" (click)="storeDrug()">
+                {{this.getSessionService().isOnlineSession() ? (isMergeConflictDrugGUIshown() ? "Meinen Stand auf dem Server speichern" : "Änderungen übermitteln") : "Änderungen lokal speichern"}}
+            </button>
+        } @else {
+            <div id="centered-no-loaded">
+                <img src="/images/vacine.svg">
+                Keine Arzneimittel ausgewählt
+            </div>
+        }
+    }
+    @if(this.isVcardsSelected()) {
+        @if (this.vcardLoaded() != null) {
+            <div #conflictContainer id="conflict-container" [class.compareExists]="isMergeConflictVcardGUIshown() || isVcardCustomerMatchGuiShown()">
+    
+                @if(isVcardCustomerMatchGuiShown() || isMergeConflictVcardGUIshown()) {
+                    <app-bezier-connector (bezierClicked)="this.bezierCurveClicked($event)" #bezierCurves></app-bezier-connector>
+                }
+
+                <div>
+                    @if(isMergeConflictVcardGUIshown()) {
+                        <h2 id="conflictNoticeLocal">Dein lokaler Stand</h2>
+                    }
+                    @if(isVcardCustomerMatchGuiShown()) {
+                        <h2 id="conflictNoticeLocal">Kontakt-Visitenkarte</h2>
+                    }
+                    <app-entity-vcard #fromVcard (moveVcard)="this.submitMoveCustomerToAddressBook($event)" [addressbookList]="this.addressbookList" [formControl]="dropdownFormGroup.controls.vcardEntity" [class.small]="isMergeConflictVcardGUIshown() || isVcardCustomerMatchGuiShown()"></app-entity-vcard>
+                </div>
+                @if(isMergeConflictVcardGUIshown()) {
+                    <div>
+                        <h2 id="conflictNoticeRemote">Stand auf dem Server</h2>
+                        <app-entity-vcard #toVcard [addressbookList]="this.addressbookList" [formControl]="dropdownFormGroup.controls.mergeConflictVcardServer" class="small" [compareVcard]="this.vcardLoaded"></app-entity-vcard>
+                    </div>
+                }
+                @if(isVcardCustomerMatchGuiShown()) {
+                    <div>
+                        <h2 id="conflictNoticeRemote">Entsprechender Kunde im System</h2>
+                        <app-entity-customer #toCustomer [formControl]="dropdownFormGroup.controls.customerEntity" [forceDisable]="true" [class.small]="true"></app-entity-customer>
+                    </div>
+                }
+            </div>
+            <div id="vcard-actions">
+                <button class="actionButton" [disabled]="!dropdownFormGroup.controls.vcardEntity.valid || !isEditableVcardGUIshown() || !this.dropdownFormGroup.controls.vcardEntity.dirty" (click)="storeVcard()">
+                    {{this.getSessionService().isOnlineSession() ? (isMergeConflictVcardGUIshown() ? "Abgeglichen! Kontakt auf dem Server speichern" : "Kontakt auf dem Server speichern") : "Kontaktänderung lokal zwischenspeichern"}}
+                </button>
+                <button class="actionButtonUnimportant" [disabled]="!dropdownFormGroup.controls.vcardEntity.valid || !isEditableVcardGUIshown()" (click)="dropVcard()">
+                    {{this.getSessionService().isOnlineSession() ? (isMergeConflictVcardGUIshown() ? "Abgeglichen! Kontakt auf dem Server löschen" : "Kontakt auf dem Server löschen") : "Kontaktlöschung lokal zwischenspeichern"}}
+                </button>
+            </div>
+        } @else {
+            <div id="centered-no-loaded">
+                <img src="/images/vcard.svg">
+                Kein Telefon-Kontakt ausgewählt
+            </div>
+        }
     }
 </form>

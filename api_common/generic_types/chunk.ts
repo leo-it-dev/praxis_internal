@@ -13,6 +13,7 @@ export type CombinedEntity = {
 
 export enum EntityType {
 	CUSTOMER,
+	PATIENT,
 	BUSINESS,
 	DRUG,
 	VCARD

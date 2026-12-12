@@ -17,6 +17,7 @@ export const UserPermissionToSecurityGroup = {
     [UserPermission.POST_NEWS]: expandSecurityGroupNameToFullDN(config.get("userPermissions.SECURITY_GROUP_ALLOW_POST_NEWS")),
     [UserPermission.TRAVEL_EXPENSES_MAP]: expandSecurityGroupNameToFullDN(config.get("userPermissions.SECURITY_GROUP_ALLOW_TRAVEL_EXPENSES_MAP")),
     [UserPermission.ENTITIES_LIST]: expandSecurityGroupNameToFullDN(config.get("userPermissions.SECURITY_GROUP_ALLOW_ENTITIES_LIST")),
+    [UserPermission.CARDDAV_ALTER]: expandSecurityGroupNameToFullDN(config.get("userPermissions.SECURITY_GROUP_ALLOW_CARDDAV_ALTER")),
 }
 export const SecurityGroupToUserPermission = Object.fromEntries(Object.entries(UserPermissionToSecurityGroup).map(a => a.reverse()))
 

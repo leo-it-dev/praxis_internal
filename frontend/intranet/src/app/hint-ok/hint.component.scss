@@ -32,6 +32,7 @@
     filter: drop-shadow(3px 3px 4px var(--shadeLevel2));
     border: 1px solid var(--shadeLevel2);
     z-index: 1000;
+    text-transform: none !important;
 }
 
 .tooltip:after {
@@ -48,4 +49,13 @@
 
 .dropdownRowHint:hover + .tooltip {
     visibility: visible;
+}
+
+:host:has(.dropdownRowHint.clickable) {
+    cursor: pointer;
+}
+
+:host:has(.dropdownRowHint.clickable):hover,
+:host:has(.dropdownRowHint.clickable):hover .dropdownRowHint {
+    background-color: var(--shadeLevel1) !important;
 }

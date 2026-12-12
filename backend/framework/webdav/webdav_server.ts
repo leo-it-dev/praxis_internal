@@ -2,18 +2,17 @@ const xmlparser = require('express-xml-bodyparser');
 import express = require('express');
 import https = require('node:https');
 import * as config from 'config';
+import { Logger } from 'winston';
 import { getServeDomain } from '../..';
 import { EWebdavUserPrivilege, WebdavSResourceType } from '../../../api_common/generic_types/vcard';
-import { getLogger } from '../../logger';
 import * as ssl from '../../ssl/ssl';
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
 import { WebdavAddressbookMultiget, WebdavSyncCollection } from './elements/xml/webdav_carddav_xmlelements';
 import { WebdavResourceType } from './elements/xml/webdav_properties';
 import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavCurrentUserPrivilege, WebdavError, WebdavErrorResource, WebdavHref, WebdavMultiStatus, WebdavNeedPrivileges, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
-import { VCard3 } from './vcard';
 import { WebdavStorageController } from './webdav_storage_controller';
 import { WebdavTreeElement } from './webdav_storage_interface';
-import { Logger } from 'winston';
+import { VCard3 } from '../../../api_common/webdav/vcard3';
 
 const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
 
@@ -40,14 +39,18 @@ enum ContentType {
 type ProcessingResult = {
     status: ProcessingStatus,
     body: string,
-    contentType: ContentType
+    contentType: ContentType,
+    addInfo: string | undefined,
+    addHeaders: {[keyof: string]: string};
 };
 
-function pr(status: ProcessingStatus, body: string = "", contentType: ContentType = ContentType.XML): ProcessingResult {
+function pr(status: ProcessingStatus, body: string = "", contentType: ContentType = ContentType.XML, addInfo: string | undefined = undefined, addHeaders: {[keyof: string]: string} = {}): ProcessingResult {
     return {
         body: body,
         status: status,
-        contentType: contentType
+        contentType: contentType,
+        addInfo: addInfo,
+        addHeaders: addHeaders
     }
 }
 
@@ -116,12 +119,10 @@ export class WebDAVServer {
             res.setHeader("DAV", "1, 2, 3, addressbook");
             res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
                 "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
-            console.log("REQ Options", (req as any).rawBody, req.path, element);
         } else {
             res.setHeader("DAV", "1, 2, 3, addressbook");
             res.setHeader("Allow", ["OPTIONS, GET, HEAD, POST, PUT, DELETE, TRACE, COPY, MOVE",
                 "MKCOL, PROPFIND, PROPPATCH, LOCK, UNLOCK, REPORT, ACL"]);
-            console.log("REQ Options", (req as any).rawBody, req.path);
         }
         return pr(ProcessingStatus.SUCCESS);
     }
@@ -167,7 +168,7 @@ export class WebDAVServer {
         let deleted = new Date().getTime();
         if (tree.resource.type.includes(WebdavSResourceType.COLLECTION)) {
             let childs = new Map<string, WebdavTreeElement>();
-            this.storage.traverse(tree, childs, WebdavPropfindDepth.DINFINITY, 0);
+            this.storage.traverse(tree, tree.resource.resourceUri, childs, WebdavPropfindDepth.DINFINITY, 0);
             for (let child of childs.values()) {
                 this.storage.dropResource(child, deleted);
             }
@@ -204,6 +205,23 @@ export class WebDAVServer {
             return pr(ProcessingStatus.BAD_REQUEST);
         }
 
+        // Check whether the phone holds an old revision that we don't want to store.
+        // Then we force the phone to re-fetch said contact instead of blindly overwriting ours.
+        if (tree) {
+            let oldAttr = (tree.resource as WebdavSContact).vcard.attributes;
+            let newAttr = vcard.attributes;
+            if (oldAttr.filter(a => a.name.toLowerCase() != "rev").toString() == newAttr.filter(a => a.name.toLowerCase() != "rev").toString()) {
+                let etagOld = tree.resource.getEtag();
+                return pr(ProcessingStatus.SUCCESS_NO_CONTENT, undefined, undefined, undefined, {'ETag': '"' + etagOld + '"'});
+            } else {
+                let oldRev = oldAttr.find(a => a.name.toLowerCase() == "rev")?.value[0];
+                let newRev = newAttr.find(a => a.name.toLowerCase() == "rev")?.value[0];
+                if (oldRev && newRev && new Date(oldRev).getTime() > new Date(newRev).getTime()) {
+                    return pr(ProcessingStatus.SUCCESS_NO_CONTENT, undefined, undefined, undefined); // no etag, client must resync
+                }
+            }
+        }
+
         let parentTree = this.storage.getResource(resourcePath.parent());
 
         if (!parentTree) {
@@ -238,7 +256,7 @@ export class WebDAVServer {
             return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
         }
 
-        await this.storage.registerResource(parentTree, new WebdavSContact(
+        let treeElement = await this.storage.registerResource(parentTree, new WebdavSContact(
             uid,
             resourcePath,
             [WebdavSResourceType.RESOURCE],
@@ -246,8 +264,8 @@ export class WebDAVServer {
             undefined,
             changeTime
         ));
-
-        return pr(tree ? ProcessingStatus.SUCCESS_NO_CONTENT : ProcessingStatus.CREATED);
+        let etagNew = treeElement.resource.getEtag();
+        return pr(tree ? ProcessingStatus.SUCCESS_NO_CONTENT : ProcessingStatus.CREATED, undefined, undefined, undefined); // , {'ETag': '"' + etagNew + '"'}
     }
 
     redirectWellKnown(req: express.Request, res: express.Response, next: () => void) {
@@ -263,17 +281,17 @@ export class WebDAVServer {
 
     authenticateWebDAVRequest(req: express.Request, res: express.Response, next: () => void) {
         if (!req.headers.authorization) {
-            return this.sendResponse(res, {status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML});
+            return this.sendResponse(res, {status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {}});
         }
         if (!req.headers.authorization.startsWith("Basic ")) {
-            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML});
+            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {}});
         }
         let basicAuth = atob(req.headers.authorization.split("Basic ")[1]);
         let username = basicAuth.split(":")[0];
         let password = basicAuth.split(":")[1];
 
-        if (username != config.get("carddav-mirror.USERNAME") || password != config.get("carddav-mirror.PASSWORD")) {
-            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML});
+        if ((username != config.get("carddav-mirror.USERNAME_PEGASUS") && username != config.get("carddav-mirror.USERNAME_OTHERS")) || password != config.get("carddav-mirror.PASSWORD")) {
+            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {}});
         }
 
         next();
@@ -284,18 +302,12 @@ export class WebDAVServer {
         let userResource = this.userResourceFromAuthorizedReq(headers);
 
         if (!userResource) { // no resource is associated with the logged in user
-            this.sendResponse(res, { status: ProcessingStatus.NOT_FOUND, body: "", contentType: ContentType.XML })
+            this.sendResponse(res, { status: ProcessingStatus.NOT_FOUND, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {} })
             return;
         }
 
-        // console.log("")
-        // console.log("")
-        // console.log("")
-        // console.log("")
-        // console.log("----  Headers: ", req.body, req.headers, req.path);
-        // console.log("REQ-------------", (req as any).rawBody, req.path);
-
-        let result: ProcessingResult | Promise<ProcessingResult> = { status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML };
+        // console.log("REQ ---------", (req as any).rawBody);
+        let result: ProcessingResult | Promise<ProcessingResult> = { status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {} };
         let resultResolved: ProcessingResult;
         switch (req.method.toUpperCase()) {
             case "PROPFIND":
@@ -329,7 +341,8 @@ export class WebDAVServer {
 
         // console.log("RES-------------", resultResolved.body.substring(0, 10000));
 
-        this.logger.info("WebDAV server handled request!", {path: req.path, method: req.method, resultStatus: resultResolved.status, resultBodyLength: resultResolved.body.length});
+        this.logger.info("WebDAV server handled request!", {path: req.path, method: req.method, resultStatus: resultResolved.status, resultBodyLength: resultResolved.body.length, addInfo: resultResolved.addInfo});
+        // console.log(resultResolved.body);
 
         this.sendResponse(res, resultResolved);
         next();
@@ -346,6 +359,8 @@ export class WebDAVServer {
                 res.setHeader("Content-Type", "text/vcard; charset=\"utf-8\"")
             }
         }
+
+        res.setHeaders(new Map(Object.entries(resultResolved.addHeaders)));
 
         switch (resultResolved.status) {
             case ProcessingStatus.BAD_REQUEST:
@@ -692,9 +707,9 @@ export class WebDAVServer {
         let childs = Object.entries(req.body);
         for (let [childName, _] of childs) {
             if (childName.endsWith(":addressbook-multiget")) {
-                return this.handleAddressbookMultiget(req, res, headers, userResource);
+                return {...this.handleAddressbookMultiget(req, res, headers, userResource), addInfo: "addressbook-multiget"};
             } else if (childName.endsWith(":sync-collection")) {
-                return this.handleSyncCollection(req, res, headers, userResource);
+                return {...this.handleSyncCollection(req, res, headers, userResource), addInfo: "sync-collection"};
             }
         }
         return pr(ProcessingStatus.BAD_REQUEST);
@@ -737,7 +752,7 @@ export class WebDAVServer {
         }
 
         let resourceChilds = new Map<string, WebdavTreeElement>();
-        this.storage.traverse(element, resourceChilds, propfindDepth, 0);
+        this.storage.traverse(element, element.resource.resourceUri, resourceChilds, propfindDepth, 0);
 
         let omit404 = headers.has("prefer") && headers.get("prefer") == "return=minimal";
 
@@ -806,5 +821,9 @@ export class WebDAVServer {
         )
 
         return pr(ProcessingStatus.MULTI_STATUS, multistatusResponse.serialize(nsStoreSerial), ContentType.XML);
+    }
+
+    public getStorageController() {
+        return this.storage;
     }
 }

@@ -1,0 +1,4 @@
+<canvas #canvas width="100%" height="100%"></canvas>
+@for(curve of this.beziers; track curve) {
+    <app-hint #curveBtn class="bezier-curve-button" [hintModel]="hintFromCurve(curve)" (click)="this.processClick(curve.id)"></app-hint>
+}

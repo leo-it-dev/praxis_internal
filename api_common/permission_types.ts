@@ -3,7 +3,8 @@ export enum UserPermission {
     NEWS,
     POST_NEWS,
     TRAVEL_EXPENSES_MAP,
-    ENTITIES_LIST
+    ENTITIES_LIST,
+    CARDDAV_ALTER
 }
 
 export class UserPermissionList {

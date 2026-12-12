@@ -1,6 +1,6 @@
-<form [formGroup]="customerFormGroup" [class.valid]="customerFormGroup.valid" [class.mergeConflictContainer]="this.compareCustomer()">
+<form [formGroup]="customerFormGroup" [class.valid]="customerFormGroup.valid" [class.mergeConflictContainer]="this.compareCustomer()" [class.forceDisable]="this.forceDisable">
     <h5 class="data-section" data-text="Moveta Pegasus:"></h5>
-    <app-image-picker formControlName="image" [class.mergeConflict]="this.customerFormGroup.controls.image.hasError('mergeConflict')"></app-image-picker>
+    <app-image-picker #picture formControlName="image" [class.mergeConflict]="this.customerFormGroup.controls.image.hasError('mergeConflict')"></app-image-picker>
     <input type="number" id="changed" formControlName="changed" hidden>
     <div class="cont">
         <label for="first-name">Name</label>
@@ -36,6 +36,10 @@
     <div class="cont">
         <label for="uid">UID</label>
         <input type="number" id="uid" formControlName="uid" placeholder="UID"/>
+    </div>
+    <div class="cont">
+        <label for="uid">Kundengruppe</label>
+        <input type="text" id="cgroup" formControlName="cgroup" placeholder="Kundengruppe"/>
     </div>
     <div class="cont">
         <label for="moveta-customer-id">Moveta</label>

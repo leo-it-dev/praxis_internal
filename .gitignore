@@ -7,6 +7,7 @@ vetproof_api/
 **/*.keytab
 **/node_modules/
 backend/js
+backend/vcards
 backend/framework/databases
 frontend/dist
 backend/config/development.json

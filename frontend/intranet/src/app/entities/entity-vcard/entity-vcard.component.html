@@ -1,0 +1,99 @@
+<form [formGroup]="vcardFormGroup" [class.valid]="vcardFormGroup.valid" [class.mergeConflictContainer]="this.compareVcard()">
+    <h5 class="data-section can-collapse" data-text="VCard Metadaten" (click)="this.collapseVcardMetadata = !this.collapseVcardMetadata"></h5>
+    @if(!this.collapseVcardMetadata) {
+        <div>
+            <input type="number" id="changed" formControlName="changed" hidden [class.mergeConflict]="this.vcardFormGroup.controls.changed.hasError('mergeConflict')">
+
+            <div class="cont">
+                <label for="business-type">Entitätstyp</label>
+                <input type="text" id="entity-type" *ngFor="let row of this.entityTypes.controls; let i = index"
+                    [value]="this.entityTypeSerializer.serialize(row.value)" placeholder="Entitätstyp-DAV" [class.mergeConflict]="this.vcardFormGroup.controls.entityTypes.hasError('mergeConflict')" 
+                    [disabled]="this.entityTypes.controls[i].disabled"/>
+                <input type="text" id="entity-type-internal" formControlName="entityTypeInternal" placeholder="Entitätstyp-Intern" [class.mergeConflict]="this.vcardFormGroup.controls.entityTypeInternal.hasError('mergeConflict')" />
+            </div>
+
+            <div class="cont">
+                <label for="common-id">Principal</label>
+                <input type="text" id="principalUsername" formControlName="principalUsername" placeholder="Principal Anmeldename" [class.mergeConflict]="this.vcardFormGroup.controls.principalUsername.hasError('mergeConflict')"/>
+                <input type="text" id="principalPassword" formControlName="principalPassword" placeholder="Principal Password" [class.mergeConflict]="this.vcardFormGroup.controls.principalPassword.hasError('mergeConflict')"/>
+                <input type="text" id="addressbookHome" formControlName="addressbookHome" placeholder="Stammverzeichnis DAV" [class.mergeConflict]="this.vcardFormGroup.controls.addressbookHome.hasError('mergeConflict')"/>
+            </div>
+
+            <div class="cont">
+                <label for="acl">Berechtigungen</label>
+                <input type="textarea" id="acl" formControlName="acl" placeholder="Berechtigungen" [class.mergeConflict]="this.vcardFormGroup.controls.acl.hasError('mergeConflict')"/>
+            </div>
+
+            <div class="cont">
+                <label for="displayName">Anzeigename</label>
+                <input type="text" id="displayName" formControlName="displayName" placeholder="Anzeigename" [class.mergeConflict]="this.vcardFormGroup.controls.displayName.hasError('mergeConflict')"/>
+            </div>
+
+            <div class="cont">
+                <label for="common-id">Interne-ID</label>
+                <input type="text" id="common-id" formControlName="commonId" placeholder="Interne-ID" />
+
+                <div>
+                    <app-search-dropdown placeholder="Zieladressbuch wählen..." [items]="this.addressbookListFiltered()" [serial]="this.addressbookSerializer" [formControl]="this.vcardFormGroup.controls.vcardTargetAddressbook"></app-search-dropdown>
+                    <button class="actionButton" (click)="moveVcardToOtherAddressbook()" [disabled]="!this.vcardFormGroup.controls.vcardTargetAddressbook.value?.commonId">
+                        Kontakt in anderes Addressbuch verschieben
+                    </button>
+                </div>
+
+                <!-- TODO: Move Contact to other address book "UI must be in sight on load" -> Add button and Dropdown directly into vcard-entity.component.ts -->
+            </div>
+        </div>
+    } @else {
+        <div class="collapsed"></div>
+    }
+
+    @if(this.loadedResourceHasVCard) {
+        <h5 class="data-section" data-text="Visitenkarte"></h5>
+        <div class="cont">
+            <label for="common-id">Foto</label>
+            <app-image-picker #vPicture formControlName="v_picture" [class.mergeConflict]="this.vcardFormGroup.controls.v_picture.hasError('mergeConflict')"></app-image-picker>
+        </div>
+        <div class="cont">
+            <label for="common-id">Vor/Nachname</label>
+            <input type="text" id="v-givenName" formControlName="v_givenName" placeholder="Vorname" [class.mergeConflict]="this.vcardFormGroup.controls.v_givenName.hasError('mergeConflict')"/>
+            <input type="text" id="v-surName" formControlName="v_surName" placeholder="Nachname" [class.mergeConflict]="this.vcardFormGroup.controls.v_surName.hasError('mergeConflict')"/>
+        </div>
+        <div class="cont">
+            <label for="common-id">Voller Name</label>
+            <input type="text" id="v-fullName" formControlName="v_fullName" placeholder="Voller Name" [class.mergeConflict]="this.vcardFormGroup.controls.v_fullName.hasError('mergeConflict')"/>
+        </div>
+
+        <div class="cont">
+            <label for="business-type">Telefon</label>
+            <input type="text" id="phone-number" *ngFor="let row of this.telephones.controls; let i = index"
+                [value]="this.telephoneSerializer.serialize(row.value)" placeholder="Telefonnummer" [class.mergeConflict]="this.vcardFormGroup.controls.v_tel.hasError('mergeConflict')" [disabled]="this.telephones.controls[i].disabled"/>
+        </div>
+        <div class="cont">
+            <label for="business-type">Anschrift</label>
+            <input type="text" id="address" *ngFor="let row of this.addresses.controls; let i = index"
+                [value]="this.addressSerializer.serialize(row.value)" placeholder="Anschrift" [class.mergeConflict]="this.vcardFormGroup.controls.v_adr.hasError('mergeConflict')" [disabled]="this.addresses.controls[i].disabled"/>
+        </div>
+        <div class="cont">
+            <label for="displayName">Titel</label>
+            <input type="text" id="title" formControlName="v_title" placeholder="Titel" [class.mergeConflict]="this.vcardFormGroup.controls.v_title.hasError('mergeConflict')"/>
+        </div>
+        <div class="cont">
+            <label for="common-id">Produkt-ID</label>
+            <input type="text" id="v-prodid" formControlName="v_prodid" placeholder="Produkt-ID" [class.mergeConflict]="this.vcardFormGroup.controls.v_prodid.hasError('mergeConflict')"/>
+        </div>
+        <div class="cont">
+            <label for="common-id">Organisation</label>
+            <input type="text" id="v-org" formControlName="v_org" placeholder="Organisation" [class.mergeConflict]="this.vcardFormGroup.controls.v_org.hasError('mergeConflict')"/>
+        </div>
+        <div class="cont">
+            <label for="common-id">Notiz</label>
+            <input type="text" id="v-note" formControlName="v_note" placeholder="Notiz" [class.mergeConflict]="this.vcardFormGroup.controls.v_note.hasError('mergeConflict')"/>
+        </div>
+
+        <div class="cont">
+            <label for="common-id">UID</label>
+            <input type="text" id="v-uid" formControlName="v_uid" placeholder="UID" [class.mergeConflict]="this.vcardFormGroup.controls.v_uid.hasError('mergeConflict')"/>
+        </div>
+
+    }
+</form>

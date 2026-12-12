@@ -6,12 +6,17 @@ import { BackendService } from '../../api/backend.service';
 import { ApiInterfaceEntitiesListOut } from '../../../../../../api_common/api_entities';
 import { Business } from '../../../../../../api_common/generic_types/business';
 import { Drug } from '../../../../../../api_common/generic_types/drug';
+import { Vcard } from '../../../../../../api_common/generic_types/vcard';
+import { VCard3, VCardAttribute } from '../../../../../../api_common/webdav/vcard3';
+import { Patient } from '../../../../../../api_common/generic_types/patient';
 
 export type EntitiesBackendFetch = {
 	customers: Customer[],
 	businesses: Business[],
+	patients: Patient[],
 	drugs: Drug[],
-	drugsExternal: Drug[]
+	drugsExternal: Drug[],
+	vcards: Vcard[]
 };
 
 @Injectable({
@@ -34,8 +39,10 @@ export class EntitiesBackendService extends BackendService {
 			let backendDat: EntitiesBackendFetch = {
 				customers: [],
 				businesses: [],
+				patients: [],
 				drugs: [],
-				drugsExternal: []
+				drugsExternal: [],
+				vcards: []
 			};
 
 			let loadEntities = this.authorizedBackendCall<ApiInterfaceEmptyIn, ApiInterfaceEntitiesListOut>(this.API_URL_ENTITIES_BACKEND_SERVICE_URL).then(dat => {
@@ -48,6 +55,14 @@ export class EntitiesBackendService extends BackendService {
 				backendDat.businesses = dat.businesses;
 				backendDat.drugs = dat.drugs;
 				backendDat.drugsExternal = dat.drugsExternal;
+				backendDat.patients = dat.patients;
+
+				backendDat.vcards = dat.contactsExternal.map(e => {
+					if (e.vcard) { // reconstruct class from object
+						e.vcard = VCard3.reconstructFromSerializedObject(e.vcard);
+					}
+					return e;
+				});
 			}).catch(e => {
 				this.getErrorlistService().showErrorMessage("Error receiving entities list from backend! " + e);
 			});

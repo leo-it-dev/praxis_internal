@@ -31,6 +31,19 @@ app-image-picker {
     box-sizing: border-box;
 }
 
+#filter div {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    column-gap: 10px;
+    padding: 2px;
+    border-radius: 4px;
+    width: min-content;
+    text-wrap: nowrap;
+    box-shadow: 0px 0px 5px gray;
+}
+
 #field-cont {
     display: flex;
     flex-direction: column;
@@ -127,11 +140,13 @@ img {
     margin-right: 5px;
 }
 
-.actionButton {
+.actionButton,
+.actionButtonUnimportant {
     margin-top: 40px;
 }
 
 #conflict-container {
+    position: relative;
     display: flex;
     flex-direction: row;
     flex-wrap: nowrap;
@@ -140,20 +155,23 @@ img {
 }
 
 #conflict-container > div {
-    width: 100%;
+    // width: 0;
+    flex: 1;
 }
 
-#conflict-container.conflictExists h2 {
+#conflict-container.compareExists h2 {
     font-size: 15pt;
 }
 
-#conflict-container.conflictExists > div {
+#conflict-container.compareExists > div {
     box-shadow: 0px 0px 30px 2px var(--shadeLevel2);
+    width: 0;
 }
 
-#conflict-container.conflictExists > div > app-entity-customer,
-#conflict-container.conflictExists > div > app-entity-drug,
-#conflict-container.conflictExists > div > app-entity-business {
+#conflict-container.compareExists > div > app-entity-customer,
+#conflict-container.compareExists > div > app-entity-drug,
+#conflict-container.compareExists > div > app-entity-business,
+#conflict-container.compareExists > div > app-entity-vcard {
     padding: 20px;
     display: block;
     box-sizing: border-box;
@@ -184,6 +202,34 @@ img {
     text-align: center;
     background-color: var(--error);
     padding: 20px;
+}
+
+app-bezier-connector {
+    position: absolute;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 100;
+}
+
+#centered-no-loaded {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+    align-items: center;
+    font-size: 15pt;
+}
+#centered-no-loaded img {
+    width: 50px;
+    margin-right: 25px;
+}
+
+#vcard-actions {
+    display: flex;
+    flex-direction: row;
+    column-gap: 30px;
 }
 
 @media screen and (max-width: $switchToMobileWidthPx) {
@@ -221,6 +267,14 @@ img {
     }
 
     #conflict-container {
+        flex-direction: column;
+    }
+
+    #conflict-container.compareExists > div {
+        width: unset;
+    }
+
+    #vcard-actions {
         flex-direction: column;
     }
 }

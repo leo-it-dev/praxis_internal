@@ -30,7 +30,7 @@
 
         <div class="dropdownRowText">{{this.serial.display(item).text}}</div>
         @if(this.serial.display(item).hint.text != "") {
-            <app-hint [hintModel]="this.serial.display(item).hint" ></app-hint>
+            <app-hint [hintModel]="display(item).hint" ></app-hint>
         }
     </div>
 </div>

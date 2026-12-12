@@ -1,5 +1,5 @@
 import { EWebdavUserPrivilege, WebdavSResourceType } from "../../../../api_common/generic_types/vcard";
-import { VCard3, VCard3AdrType, VCard3Tel } from "../vcard";
+import { VCard3 } from "../../../../api_common/webdav/vcard3";
 import { CALENDAR_NAMESPACE, CARDDAV_NAMESPACE, DAV_NAMESPACE, WebdavHref, WebdavPropertyValue, WebdavReport, WebdavReportType, WebdavSupportedReport, XmlNamespace } from "./xml/webdav_xmlelements";
 import crypto = require('crypto');
 
@@ -144,10 +144,10 @@ export class WebdavSAddressBook extends WebdavSResource {
     }
 
     getSyncTokenUri(): WebdavHref {
-        return new WebdavHref("/sync/" + this.syncToken, WebdavSResourceType.RESOURCE);
+        return new WebdavHref("/sync/" + this.displayName + "/" + this.syncToken, WebdavSResourceType.RESOURCE);
     }
 
     static syncTokenFromUri(url: URL): number {
-        return parseInt(url.pathname.split("/sync/")[1]);
+        return parseInt(url.pathname.split("/sync/")[1].split("/")[1]);
     }
 }

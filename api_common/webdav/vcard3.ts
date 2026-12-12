@@ -1,5 +1,3 @@
-import { escapeVcardText, unescapeVcardText } from "../../utilities/utilities";
-
 export enum VCard3TelType {
     home = 'home',
     msg = 'msg',
@@ -16,6 +14,16 @@ export enum VCard3TelType {
     isdn = 'isdn',
     pcs = 'pcs'
 }
+export enum VCard3TelTypeNames {
+    home = 'Festnetz',
+    msg = 'SMS',
+    workd = 'Arbeit',
+    pref = 'Bevorzugt',
+    voice = 'Sprache',
+    fax = 'Fax',
+    cell = 'Mobil',
+    video = 'Video'
+}
 
 export enum VCard3AdrType {
    dom = 'dom',
@@ -25,6 +33,12 @@ export enum VCard3AdrType {
    home = 'home',
    work = 'work',
    pref = 'pref'
+}
+
+export enum VCard3AdrTypeNames {
+   home = 'Zuhause',
+   work = 'Arbeit',
+   pref = 'Bevorzugt'
 }
 
 export type VCard3Tel = {
@@ -39,17 +53,30 @@ export type VCard3Adr = {
     plz: string
 }
 
-class VCardAttribute {
+export const EMPTY_VCARD_ADDR: VCard3Adr = {
+    place: "",
+    plz: "",
+    street: "",
+    type: []
+};
+export const EMPTY_VCARD_TEL: VCard3Tel = {
+    number: "",
+    type: []
+};
+
+
+export class VCardAttribute {
 
     public static fromLine(line: string) {
         let name = line.split(":")[0].split(";")[0];
         let attrGroup = name.includes(".") ? name.split(".")[0] : "";
         name = name.includes(".") ? name.split(".")[1] : name;
 
-        let value = line.split(":")[1].split(";");
+        let value = line.substring(line.indexOf(":")+1).split(";");
         const reProp = /;([a-zA-Z0-9_-]+)=([^;:]+)/g;
         let properties: Record<string, string[]> = {};
         for (let [_, key, val] of line.matchAll(reProp)) {
+            key = key.toUpperCase();
             if (key in properties) {
                 properties[key].push(val);
             } else {
@@ -60,36 +87,32 @@ class VCardAttribute {
         return attr;
     }
 
-    constructor(private _attributeGroup: string, private _name: string, private _value: string[], private _properties: Record<string, string[]>) {}
+    constructor(public attributeGroup: string, public name: string, public value: string[], public properties: Record<string, string[]>) {}
 
     toString() {
-        let line = (this._attributeGroup != "" ? this._attributeGroup + "." : "") + this._name;
-        for (let [propName, propVal] of Object.entries(this._properties)) {
+        let line = (this.attributeGroup != "" ? this.attributeGroup + "." : "") + this.name;
+        for (let [propName, propVal] of Object.entries(this.properties)) {
             for (let val of propVal) {
-                line += ";" + propName + "=" + val;
+                line += ";" + propName.toUpperCase() + "=" + val;
             }
         }
-        line += ":" + this._value.join(";");
-        return line;
-    }
+        line += ":";
+        line += this.value.join(";");
 
-    get name() {
-        return this._name;
-    }
-    get value() {
-        return this._value;
-    }
-    get properties() {
-        return this._properties;
-    }
-    get attributeGroup() {
-        return this._attributeGroup;
+        for (let off = 74; off < line.length; off += 74) { // line wrapping at 74chars each
+            line = line.substring(0, off) + "\n " + line.substring(off);
+            off += 2;
+        }
+
+        return line;
     }
 }
 
 export class VCard3 {
 
-    private attributes: VCardAttribute[] = [];
+    public attributes: VCardAttribute[] = [];
+    // private raw: string | undefined = undefined;
+    // private rawDataAltered: boolean = false;
 
     constructor(attributes: VCardAttribute[])
     {
@@ -103,16 +126,22 @@ export class VCard3 {
         tel: VCard3Tel[],
         addr: VCard3Adr[],
         uid: string,
+        revTimestamp: number,
         photoB64: string | undefined,
         note: string | undefined,
         prodid: string | undefined,
-        org: string | undefined
+        org: string | undefined,
+        pos: string | undefined,
+        relatedNames: Record<string, string>
     ) {
         let attributes = [];
         attributes.push(new VCardAttribute("", "BEGIN", ["VCARD"], {}));
         attributes.push(new VCardAttribute("", "VERSION", ["3.0"], {}));
         attributes.push(new VCardAttribute("", "N", [surName, firstName, "", "", ""], {}));
         attributes.push(new VCardAttribute("", "FN", [fullName], {}));
+        if (note) {
+            attributes.push(new VCardAttribute("", "NOTE", [escapeVcardText(note)], {}));
+        }
         attributes.push(...tel.map(t => new VCardAttribute("", "TEL", [t.number], {"TYPE": t.type})));
         attributes.push(...addr.map(a => new VCardAttribute("", "ADR", ["", "", a.street, a.place, "DE", a.plz, "Germany"], {"TYPE": a.type})));
         attributes.push(new VCardAttribute("", "UID", [uid], {}));
@@ -127,11 +156,29 @@ export class VCard3 {
         if (org) {
             attributes.push(new VCardAttribute("", "ORG", [org], {}));
         }
-        if (note) {
-            attributes.push(new VCardAttribute("", "NOTE", [escapeVcardText(note)], {}));
+        if (pos) {
+            attributes.push(new VCardAttribute("", "TITLE", [pos], {}));
         }
+
+        let abRelIdx = 0;
+        for (let relatedName of Object.entries(relatedNames)) {
+            attributes.push(new VCardAttribute("item" + abRelIdx, "X-ABRELATEDNAMES", [relatedName[1]], {}));
+            attributes.push(new VCardAttribute("item" + abRelIdx, "X-ABLabel", [relatedName[0]], {}));
+            abRelIdx++;
+        }
+
+        attributes.push(new VCardAttribute("", "REV", [new Date(revTimestamp).toISOString()], {}));
         attributes.push(new VCardAttribute("", "END", ["VCARD"], {}));
         return new VCard3(attributes);
+    }
+
+    public static reconstructFromSerializedObject(card: VCard3, revTimestamp: number | undefined = undefined) {
+        let attr = card.attributes.map(a => new VCardAttribute(a.attributeGroup, a.name.toUpperCase(), a.value, a.properties));
+        if (revTimestamp !== undefined) {
+            attr.splice(1, 0, new VCardAttribute("", "REV", [new Date(revTimestamp).toISOString()], {}));
+        }
+        let vcard = new VCard3(attr);
+        return vcard;
     }
 
     private allAttributes() {
@@ -139,12 +186,16 @@ export class VCard3 {
     }
 
     public toString(): string {
+        // if (this.raw && !this.rawDataAltered) {
+        //     return this.raw;
+        // } else {
         let vcard = "";
         for (let attr of this.allAttributes()) {
             vcard += attr.toString() + "\r\n";
         }
         vcard += "";
         return vcard;
+        // }
     }
 
     public static fromString(vcard: string): VCard3 | undefined {
@@ -167,7 +218,9 @@ export class VCard3 {
             }
         }
 
-        return new VCard3(attributes);
+        let vcardNew = new VCard3(attributes);
+        // vcardNew.raw = vcard;
+        return vcardNew;
     }
 
     get firstName() { return this.attributes.find(a => a.name == "N")?.value[1] ?? ""; }
@@ -177,12 +230,25 @@ export class VCard3 {
     get note() { return unescapeVcardText(this.attributes.find(a => a.name == "NOTE")?.value[0] ?? ""); }
     get prodid() { return unescapeVcardText(this.attributes.find(a => a.name == "PRODID")?.value[0] ?? ""); }
     get org() { return this.attributes.find(a => a.name == "ORG")?.value[0] ?? ""; }
+    get title() { return this.attributes.find(a => a.name == "TITLE")?.value[0] ?? ""; }
     get photoB64() {
         let attr = this.attributes.find(a => a.name == "PHOTO");
         if (attr) {
-           return "data:image/" + attr.properties['TYPE'] + ";base64," + attr.value[0];
+            return "data:image/" + attr.properties['TYPE'] + ";base64," + attr.value;
         }
         return "";
+    }
+
+    set photoB64(photoB64: string) {
+        // this.rawDataAltered = true;
+        let imageFormat = photoB64.split("data:image/")[1].split(";base64,")[0].toUpperCase();
+        let imageBase64 = photoB64.split(";base64,")[1];
+        
+        let attr = this.attributes.find(a => a.name == "PHOTO");
+        if (attr) {
+            this.attributes = this.attributes.filter(attr => attr.name != "PHOTO");
+        }
+        this.attributes.push(new VCardAttribute("", "PHOTO", [imageBase64], {"TYPE": [imageFormat], "ENCODING": ["b"]}))
     }
 
     get tel() {
@@ -191,7 +257,7 @@ export class VCard3 {
         for (let attr of attributes) {
             tels.push({
                 number: attr.value[0],
-                type: attr.properties["TYPE"].map(t => t.split(",").map(t => VCard3TelType[(t as keyof typeof VCard3TelType)])).flat()
+                type: attr.properties["TYPE"] ? attr.properties["TYPE"].map(t => t.split(",").map(t => VCard3TelType[(t.toLowerCase() as keyof typeof VCard3TelType)])).flat() : []
             });
         }
         return tels;
@@ -204,9 +270,31 @@ export class VCard3 {
                 street: attr.value[2],
                 place: attr.value[3],
                 plz: attr.value[5],
-                type: attr.properties["TYPE"].map(t => t.split(",").map(t => VCard3AdrType[(t as keyof typeof VCard3AdrType)])).flat()
+                type: attr.properties["TYPE"] ? attr.properties["TYPE"].map(t => t.split(",").map(t => VCard3AdrType[(t.toLowerCase() as keyof typeof VCard3AdrType)])).flat() : []
             });
         }
         return tels;
     }
 }
+
+export function escapeVcardText(text: string) {
+    return text.replace(/(\\\\)|(,)|(;)|(\n)/g, m => VCARD_TEXT_ESCAPE[m] || m);
+}
+
+export function unescapeVcardText(text: string) {
+    return text.replace(/(\\\\\\\\)|(\\,)|(\\;)|(\\n)/g, m => VCARD_TEXT_UNESCAPE[m] || m);
+}
+
+const VCARD_TEXT_ESCAPE: Record<string,string> = {
+    "\\" : "\\\\",
+    "," : "\\,",
+    ";" : "\\;",
+    "\n" : "\\n"
+};
+
+const VCARD_TEXT_UNESCAPE: Record<string,string> = {
+    "\\\\" : "\\",
+    "\\," : ",",
+    "\\;" : ";",
+    "\\n" : "\n"
+};

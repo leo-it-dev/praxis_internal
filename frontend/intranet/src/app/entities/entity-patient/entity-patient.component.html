@@ -1,0 +1,44 @@
+<form [formGroup]="patientFormGroup" [class.valid]="patientFormGroup.valid" [class.mergeConflictContainer]="this.comparePatient()">
+    <h5 class="data-section" data-text="Moveta Pegasus:"></h5>
+    <input type="number" id="changed" formControlName="changed" hidden>
+    <div class="cont">
+        <label for="commonId">Interne-ID</label>
+        <input type="text" id="commonId" formControlName="commonId" placeholder="Interne-ID" />
+    </div>
+    <div class="cont">
+        <label for="customerId">Kunden-ID</label>
+        <input type="text" id="customerId" formControlName="customerId" placeholder="Kunden-ID" />
+    </div>
+    <div class="cont">
+        <label for="patientId">Patienten-ID</label>
+        <input type="text" id="patientId" formControlName="patientId" placeholder="Patienten-ID" />
+    </div>
+    <div class="cont">
+        <label for="name">Name</label>
+        <input type="text" id="name" formControlName="name" placeholder="Patientenname" />
+    </div>
+    <div class="cont">
+        <label for="dead">Tot?</label>
+        <input type="checkbox" id="dead" formControlName="dead" />
+    </div>
+    <div class="cont">
+        <label for="note">Notiz</label>
+        <textarea id="note" formControlName="note" placeholder="Notiz"></textarea>
+    </div>
+    <div class="cont">
+        <label for="name">Patientennr.</label>
+        <input type="number" id="patientnumber" formControlName="patientnumber" placeholder="Patientennummer" />
+    </div>
+    <div class="cont">
+        <label for="chipnumber">Chipnummer</label>
+        <input type="text" id="chipnumber" formControlName="chipnumber" placeholder="Chipnummer" />
+    </div>
+    <div class="cont">
+        <label for="lifenumber">Lebensnummer</label>
+        <input type="text" id="lifenumber" formControlName="lifenumber" placeholder="Lebensnummer" />
+    </div>
+    <div class="cont">
+        <label for="type">Patientenart</label>
+        <input type="text" id="type" formControlName="type" placeholder="Patientenart" />
+    </div>
+</form>

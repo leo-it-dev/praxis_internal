@@ -1,5 +1,5 @@
 @if(this.overlayShown) {
-    <app-blockingoverlay overlayTitle="Kundenbild bearbeiten" subtitle="" [buttons] = this.overlayButtons (selectionMade)="this.processOverlayButton($event)"></app-blockingoverlay>
+    <app-blockingoverlay overlayTitle="Bild bearbeiten" subtitle="" [buttons] = this.overlayButtons (selectionMade)="this.processOverlayButton($event)"></app-blockingoverlay>
 }
 
 <div id="image-container" (click)="this.showOverlay()" [class.disabled]="this.controlDir.disabled">

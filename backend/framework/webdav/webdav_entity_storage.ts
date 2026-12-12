@@ -1,12 +1,15 @@
 import { EWebdavUserPrivilege, Vcard, WebdavSResourceType } from "../../../api_common/generic_types/vcard";
+import { VCard3 } from "../../../api_common/webdav/vcard3";
+import { getLogger } from "../../logger";
 import { ApiModuleCarddav } from "../../modules/carddav/api_carddav";
 import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from "./elements/storage_elements";
 import { WebdavHref } from "./elements/xml/webdav_xmlelements";
-import { VCard3 } from "./vcard";
 import { IWebdavStorageDirty } from "./webdav_storage_controller";
 import { WebdavStorageInterface, WebdavTreeElement } from "./webdav_storage_interface";
 
 export class WebdavEntityStorage implements WebdavStorageInterface {
+
+    private logger = getLogger("webdav-entity-store");
 
     private treeRoot: WebdavTreeElement;
     private deletedContacts: Map<string, number> = new Map();
@@ -16,7 +19,7 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
         if (entity.internalType == "PRINCIPAL") {
             let principal = new WebdavSPrincipal(
                 new WebdavHref(entity.commonId, WebdavSResourceType.PRINCIPAL), 
-                entity.vcard != "" ? new TextEncoder().encode(entity.vcard) : undefined,
+                entity.vcard !== undefined ? new TextEncoder().encode(entity.vcard.toString()) : undefined,
                 entity.principalUsername, 
                 entity.principalPassword, 
                 entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined,
@@ -26,19 +29,18 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
         } else if (entity.internalType == "ADDRESSBOOK") {
             let addressBook = new WebdavSAddressBook(
                 new WebdavHref(entity.commonId, WebdavSResourceType.ADDRESS_BOOK), 
-                entity.vcard != "" ? new TextEncoder().encode(entity.vcard) : undefined,
+                entity.vcard !== undefined ? new TextEncoder().encode(entity.vcard?.toString()) : undefined,
                 entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined,
                 entity.displayName
             );
             return addressBook;
         } else if (entity.internalType == "CONTACT") {
-            let vcard = VCard3.fromString(entity.vcard);
-            if (!vcard) return undefined;
+            if (!entity.vcard) return undefined;
             let contact = new WebdavSContact(
-                vcard.uid,
+                entity.vcard.uid,
                 new WebdavHref(entity.commonId, WebdavSResourceType.RESOURCE),
                 entity.entityType, 
-                vcard,
+                entity.vcard,
                 entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined,
                 entity.changed
             );
@@ -47,7 +49,7 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
             let resource = new WebdavSResource(
                 new WebdavHref(entity.commonId, WebdavSResourceType.RESOURCE),
                 entity.entityType, 
-                entity.vcard != "" ? new TextEncoder().encode(entity.vcard) : undefined,
+                entity.vcard != undefined ? new TextEncoder().encode(entity.vcard.toString()) : undefined,
                 entity.acl.size > 0 ? new Map<WebdavHref, EWebdavUserPrivilege[]>(Array.from(entity.acl.entries()).map(aclEntry => [new WebdavHref(aclEntry[0], WebdavSResourceType.PRINCIPAL), aclEntry[1]])) : undefined
             );
             return resource;
@@ -61,7 +63,7 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
         if (resource instanceof WebdavSPrincipal) {
             let vcard: Vcard = {
                 commonId: resource.resourceUri.path,
-                vcard: resource.content ? new TextDecoder().decode(resource.content) : "",
+                vcard: resource.content ? VCard3.fromString(new TextDecoder().decode(resource.content)) : undefined,
                 entityType: resource.type,
                 principalPassword: resource.principalPassword,
                 principalUsername: resource.principalUsername,
@@ -70,13 +72,14 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 changed: 0, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
                 internalType: "PRINCIPAL",
-                addressbookHome: resource.addressbookHome.path
+                addressbookHome: resource.addressbookHome.path,
+                _moveToDifferentAddressBook: undefined
             }
             return vcard;
         } else if (resource instanceof WebdavSAddressBook) {
             let addressBook: Vcard = {
                 commonId: resource.resourceUri.path,
-                vcard: resource.content ? new TextDecoder().decode(resource.content) : "",
+                vcard: resource.content ? VCard3.fromString(new TextDecoder().decode(resource.content)) : undefined,
                 entityType: resource.type,
                 principalPassword: "",
                 principalUsername: "",
@@ -85,13 +88,14 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 changed: 0, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
                 internalType: "ADDRESSBOOK",
-                addressbookHome: ""
+                addressbookHome: "",
+                _moveToDifferentAddressBook: undefined
             }
             return addressBook;
         } else if (resource instanceof WebdavSContact) {
             let contact: Vcard = {
                 commonId: resource.resourceUri.path,
-                vcard: resource.content ? new TextDecoder().decode(resource.content) : "",
+                vcard: resource.content ? VCard3.fromString(new TextDecoder().decode(resource.content)) : undefined,
                 entityType: resource.type,
                 principalPassword: "",
                 principalUsername: "",
@@ -100,13 +104,14 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 changed: resource.changed, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
                 internalType: "CONTACT",
-                addressbookHome: ""
+                addressbookHome: "",
+                _moveToDifferentAddressBook: undefined
             }
             return contact;
         } else if (resource instanceof WebdavSResource) {
             let res: Vcard = {
                 commonId: resource.resourceUri.path,
-                vcard: resource.content ? new TextDecoder().decode(resource.content) : "",
+                vcard: resource.content ? VCard3.fromString(new TextDecoder().decode(resource.content)) : undefined,
                 entityType: resource.type,
                 principalPassword: "",
                 principalUsername: "",
@@ -115,7 +120,8 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
                 changed: 0, // TODO: how to actually handle these??
                 deleted: 0, // TODO: how to actually handle these??,
                 internalType: "RESOURCE",
-                addressbookHome: ""
+                addressbookHome: "",
+                _moveToDifferentAddressBook: undefined
             }
             return res;
         }
@@ -129,21 +135,29 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
         let pathAccum = this.treeRoot.resource.resourceUri.path;
         let currentEntity = this.treeRoot;
         for (let pathPart of path.substring(this.treeRoot.resource.resourceUri.path.length, path.length).split("/")) {
+            if (pathPart == "") {
+                continue;
+            }
+            pathAccum += pathPart + "/";
+
             let child = currentEntity.childs.find(c => c.resource.resourceUri.path == pathAccum);
             if (!child) {
                 return undefined;
             }
             currentEntity = child;
-            pathAccum += pathPart + "/";
         }
         return currentEntity;
     }
 
-    constructor(private root: WebdavSResource, private entityStorage: ApiModuleCarddav) {
-        this.treeRoot = {
-            childs: [],
-            parent: undefined,
-            resource: root
+    constructor(private root: WebdavSResource | WebdavTreeElement, private entityStorage: ApiModuleCarddav) {
+        if (root instanceof WebdavSResource) {
+            this.treeRoot = {
+                childs: [],
+                parent: undefined,
+                resource: root
+            }
+        } else {
+            this.treeRoot = root;
         }
     }
 
@@ -172,6 +186,16 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
             let parentPath = entityPathParts.slice(0, entityPathParts.length - 2).join("/") + "/";
             let parentEntity = this.findTreeElement(parentPath);
 
+            // there is a suble edge case:
+            // if there are addressbooks mounted under the root element of this storage's root we may already have collections mounted for each of the address books.
+            // additionally, each of these addressbooks are stored in sqlite as they are seen as regular entities. Therefore we have to skip elements that already
+            // exist under the same path instead of registering it twice
+            let entityItself = this.findTreeElement(entity.commonId);
+            if (entityItself !== undefined) {
+                this.logger.info("Skipping reregistering entity in entity storage! Propably pre-defined mount point!", {mountPath: entity.commonId});
+                continue;
+            }
+
             let resource = this.webdavResourceFromEntity(entity);
             if (resource && parentEntity) {
                 let treeEl: WebdavTreeElement = {
@@ -185,7 +209,7 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
             }
         }
         this.deletedContacts = this.entityStorage.getDeletedList();
-        this.storageInterface?.markSyncTokenDirty(this.treeRoot);
+        this.storageInterface?.markSyncTokenDirtyDown(this.treeRoot);
     }
 
     get deletedResourcesList(): Map<string, number> {
@@ -202,7 +226,7 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
             this.deletedContacts.delete(child.resource.resourceUri.path);
         }
         parent.childs.push(child);
-        this.storageInterface?.markSyncTokenDirty(child);
+        this.storageInterface?.markSyncTokenDirtyUp(child);
         return Promise.resolve();
     }
 
@@ -218,7 +242,7 @@ export class WebdavEntityStorage implements WebdavStorageInterface {
         }
         resource.parent.childs = resource.parent?.childs.filter(child => child.resource.resourceUri.path != resource.resource.resourceUri.path);
         this.deletedContacts.set(resource.resource.resourceUri.path, deletedTime);
-        this.storageInterface?.markSyncTokenDirty(resource);
+        this.storageInterface?.markSyncTokenDirtyUp(resource);
     }
 
     registerMarkDirtyCallback(callback: IWebdavStorageDirty): void {

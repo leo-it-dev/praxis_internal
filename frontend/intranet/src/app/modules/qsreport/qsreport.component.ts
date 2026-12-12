@@ -29,11 +29,11 @@ import { EntitiesBackendFetch, EntitiesBackendService } from '../entities/entiti
 export const DRUG_CATEGORY_OK = "moveta";
 export const DRUG_CATEGORY_WARN = "hit";
 
-export const HINT_OK_drug: Hint = {text: HINT_OK_TXT, color: HINT_OK_COL, tooltip: 'Bevorzugtes Medikament aus Pegasus'};
-export const HINT_WARN_drug: Hint = {text: HINT_WARN_TXT, color: HINT_WARN_COL, tooltip: '(HIT) Medikament mit ' + HINT_OK_TXT + " bevorzugen!"};
+export const HINT_OK_drug: Hint = {text: HINT_OK_TXT, color: HINT_OK_COL, tooltip: 'Bevorzugtes Medikament aus Pegasus', textColor: 'var(--background)', clickable: false};
+export const HINT_WARN_drug: Hint = {text: HINT_WARN_TXT, color: HINT_WARN_COL, tooltip: '(HIT) Medikament mit ' + HINT_OK_TXT + " bevorzugen!", textColor: 'var(--background)', clickable: false};
 
-export const HINT_OK_usageGroup: Hint = {text: HINT_OK_TXT, color: HINT_OK_COL, tooltip: 'Muss gemeldet werden!'};
-export const HINT_WARN_usageGroup: Hint = {text: HINT_WARN_TXT, color: HINT_WARN_COL, tooltip: 'Meldung nicht verpflichtend'};
+export const HINT_OK_usageGroup: Hint = {text: HINT_OK_TXT, color: HINT_OK_COL, tooltip: 'Muss gemeldet werden!', textColor: 'var(--background)', clickable: false};
+export const HINT_WARN_usageGroup: Hint = {text: HINT_WARN_TXT, color: HINT_WARN_COL, tooltip: 'Meldung nicht verpflichtend', textColor: 'var(--background)', clickable: false};
 
 @Component({
 	selector: 'app-qsreport',

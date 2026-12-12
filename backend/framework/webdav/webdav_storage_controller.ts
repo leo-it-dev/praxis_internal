@@ -5,12 +5,20 @@ import { WebdavHref, WebdavPropfindDepth } from "./elements/xml/webdav_xmlelemen
 import { WebdavStorageInterface, WebdavTreeElement } from "./webdav_storage_interface";
 
 export interface IWebdavStorageDirty {
-    markSyncTokenDirty(resource: WebdavTreeElement): void;
+    markSyncTokenDirtyUp(resource: WebdavTreeElement): void;
+    markSyncTokenDirtyDown(resource: WebdavTreeElement): void;
 }
 
 export class WebdavStorageController implements IWebdavStorageDirty {
 
-    constructor(private logger: Logger) {}
+    private logger: Logger;
+    constructor(private _logger: Logger|undefined) {
+        if (_logger === undefined) {
+            this.logger = new Logger();
+        } else {
+            this.logger = _logger;
+        }
+    }
 
     private backendStorage: Map<WebdavHref, WebdavStorageInterface> = new Map();
 
@@ -20,11 +28,22 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         this.logger.info("WebDAV server registered new storage mount point", {path: addressBookPath.path, backendType: backend.constructor.name});
     }
 
-    public traverse(tree: WebdavTreeElement, out: Map<string, WebdavTreeElement>, depth: WebdavPropfindDepth, currentDepth: number) {
-        out.set(tree.resource.resourceUri.path, tree);
+    public traverse(tree: WebdavTreeElement, startDir: WebdavHref, out: Map<string, WebdavTreeElement>, depth: WebdavPropfindDepth, currentDepth: number) {
+        // we may have the same storage provider for multiple address books.
+        // Therefore the storage provider may have a structure like this:
+        // /ab/
+        // |- /ab/book1/
+        // |- /ab/book2/
+        // We would then traverse from /ab/ as this is the root element of the storage provider, though we only want the contacts from /ab/book1/
+        // in that case set startDir to /ab/book1/, so elements above or elements that are siblings to that book are ignored.
+        // Only child elements of startDir are added to the traverse results.
+
+        if (tree.resource.resourceUri.belongsTo(startDir)) {
+            out.set(tree.resource.resourceUri.path, tree);
+        }
         if (depth == WebdavPropfindDepth.DINFINITY || (depth == WebdavPropfindDepth.D1 && currentDepth < 1)) {
             for(let child of tree.childs) {
-                this.traverse(child, out, depth, currentDepth + 1);
+                this.traverse(child, startDir, out, depth, currentDepth + 1);
             }
         }
     }
@@ -32,13 +51,14 @@ export class WebdavStorageController implements IWebdavStorageDirty {
     private getResources(mountSearch: WebdavHref): Map<string, WebdavTreeElement> {
         let storage = this.getStorage(mountSearch);
         let resources = new Map<string, WebdavTreeElement>();
-        this.traverse(storage.rootElement, resources, WebdavPropfindDepth.DINFINITY, 0);
+        this.traverse(storage.rootElement, mountSearch, resources, WebdavPropfindDepth.DINFINITY, 0);
         return resources;
     }
 
     private getDeletedContacts(mountSearch: WebdavHref): Map<string, number> {
         let storage = this.getStorage(mountSearch);
-        let resources = new Map([...Array.from(storage.deletedResourcesList.entries())])
+        let resources = new Map([...Array.from(storage.deletedResourcesList.entries())
+            .filter(deleted => new WebdavHref(deleted[0]).belongsTo(mountSearch))])
         return resources;
     }
 
@@ -62,15 +82,15 @@ export class WebdavStorageController implements IWebdavStorageDirty {
     }
 
     private updateSyncTokens(resource: WebdavTreeElement, syncToken: number) {
-        while(!(resource instanceof WebdavSAddressBook) && resource.parent) {
+        while(!(resource.resource instanceof WebdavSAddressBook) && resource.parent) {
             resource = resource.parent;
         }
-        if (resource instanceof WebdavSAddressBook) {
-            if (syncToken > resource.getSyncToken()) {
-                resource.updateSyncToken(syncToken);
+        if (resource.resource instanceof WebdavSAddressBook) {
+            if (syncToken > resource.resource.getSyncToken()) {
+                resource.resource.updateSyncToken(syncToken);
             }
         }
-        // this.logger.info("WebDAV server detected change in data, forced sync token update!", {origin: resource.resource.resourceUri.path, newToken: syncToken});
+        this.logger.info("WebDAV server detected change in data, forced sync token update!", {origin: resource.resource.resourceUri.path, newToken: syncToken});
     }
 
     private traverseChildsFindNewestChange(tree: WebdavTreeElement, newestChange: number): number {
@@ -228,10 +248,16 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         }
         while ((currentResource = currentResource.parent) != undefined);
 
+        if (!resource.resource.type.includes(WebdavSResourceType.COLLECTION)) {
+            accumACL = accumACL.filter(priv => 
+                ![EWebdavUserPrivilege.BIND, EWebdavUserPrivilege.UNBIND].includes(priv),
+            )
+        }
+
         return accumACL;
     }
 
-    markSyncTokenDirty(resource: WebdavTreeElement): void {
+    markSyncTokenDirtyUp(resource: WebdavTreeElement): void {
         let addressBook: WebdavTreeElement | undefined = resource;
         while(addressBook && !(addressBook.resource instanceof WebdavSAddressBook)) {
             addressBook = addressBook.parent;
@@ -239,6 +265,16 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         if (addressBook) {
             let newestChange = this.findNewestSyncNumber(addressBook);
             (addressBook.resource as WebdavSAddressBook).updateSyncToken(newestChange);
+        }
+    }
+
+    markSyncTokenDirtyDown(resource: WebdavTreeElement): void {
+        for (let child of resource.childs) {
+            this.markSyncTokenDirtyDown(child);
+            if (child.resource instanceof WebdavSAddressBook) {
+                let newestChange = this.findNewestSyncNumber(child);
+                (child.resource as WebdavSAddressBook).updateSyncToken(newestChange);
+            }
         }
     }
 }

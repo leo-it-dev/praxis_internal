@@ -3,6 +3,7 @@ import { AfterViewInit, ChangeDetectorRef, Component, computed, ElementRef, Even
 import { ControlValueAccessor, FormControl, NgControl, ReactiveFormsModule } from '@angular/forms';
 import { Hint, HintComponent, NO_HINT } from "../hint-ok/hint.component";
 import { findThisOrParentWithAttribute, findThisOrParentWithClass } from '../utilities/dom-util';
+import { toSignal } from '@angular/core/rxjs-interop';
 
 export const HINT_OK_COL = 'var(--notification)';
 export const HINT_OK_TXT = '✓';
@@ -44,7 +45,11 @@ export class SearchDropdownComponent<TItem> implements AfterViewInit, ControlVal
 	hintText: WritableSignal<String> = signal(this.placeholder);
 
 	recommendedItems: WritableSignal<Array<TItem>> = signal([] as TItem[]);
-	currentItemRowDisplay: Signal<RowDisplay> = computed(() => this.control.value ? this.serial.display(this.control.value!) : {text: "", hint: NO_HINT});
+
+	currentItemRowDisplay: WritableSignal<RowDisplay> = signal({
+		hint: NO_HINT,
+		text: ""
+	})
 
 	constructor(private controlDir: NgControl,
 		private changeDetRef: ChangeDetectorRef
@@ -102,6 +107,10 @@ export class SearchDropdownComponent<TItem> implements AfterViewInit, ControlVal
 		})
 	};
 
+	display(item: TItem) {
+		return this.serial.display(item);
+	}
+
 	@Input({required:false}) itemDisabled: IItemDisable<TItem> = {isItemDisabled: (e) => {
 		return false;
 	}};
@@ -139,6 +148,10 @@ export class SearchDropdownComponent<TItem> implements AfterViewInit, ControlVal
 		} else {
 			this.forceInvalidate(true);
 		}
+
+		this.controlDir.valueChanges?.subscribe((val) => {
+			this.currentItemRowDisplay.set(val ? this.serial.display(val!) : {text: "", hint: NO_HINT});
+		});
 	}
 
 	sendEvent(item: TItem | undefined) {

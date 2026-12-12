@@ -1,17 +1,19 @@
 import { Mutex } from "async-mutex";
 import { isDeepStrictEqual } from "util";
 import { getRepeatedScheduler } from "../..";
-import { ApiInterfaceEntitiesListOut, ApiInterfacePatchBusinessIn, ApiInterfacePatchBusinessOut, ApiInterfacePatchCustomerIn, ApiInterfacePatchCustomerOut, ApiInterfacePatchDrugIn, ApiInterfacePatchDrugOut } from "../../../api_common/api_entities";
+import { ApiInterfaceEntitiesListOut, ApiInterfacePatchBusinessIn, ApiInterfacePatchBusinessOut, ApiInterfacePatchCustomerIn, ApiInterfacePatchCustomerOut, ApiInterfacePatchDrugIn, ApiInterfacePatchDrugOut, ApiInterfacePatchPatientIn, ApiInterfacePatchPatientOut } from "../../../api_common/api_entities";
 import { ApiInterfaceEmptyIn } from "../../../api_common/backend_call";
 import { Business } from "../../../api_common/generic_types/business";
 import { Chunk, CombinedEntity, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk, EntityType } from "../../../api_common/generic_types/chunk";
 import { Customer } from "../../../api_common/generic_types/customer";
 import { Drug } from "../../../api_common/generic_types/drug";
+import { Vcard } from "../../../api_common/generic_types/vcard";
 import { UserPermission } from "../../../api_common/permission_types";
 import { ApiModuleAuthorized } from "../../api_module";
 import { SqlUpdate } from "../../framework/sqlite_database";
 import { ReadOnlyEntityDatabase, WritableHydrationDatabase } from "./entity_database";
-import { DummyEntityDatabase, HitDrugEntityDatabase, IntranetSqliteBusinessEntityDatabase, IntranetSqliteCustomerEntityDatabase, IntranetSqliteDrugEntityDatabase, MovetaBusinessEntityDatabase, MovetaCustomerEntityDatabase, MovetaDrugEntityDatabase } from "./entity_databases";
+import { CarddavCustomerDatabase, DummyEntityDatabase, HitDrugEntityDatabase, IntranetSqliteBusinessEntityDatabase, IntranetSqliteCustomerEntityDatabase, IntranetSqliteDrugEntityDatabase, IntranetSqlitePatientEntityDatabase, MovetaBusinessEntityDatabase, MovetaCustomerEntityDatabase, MovetaDrugEntityDatabase, MovetaPatientEntityDatabase } from "./entity_databases";
+import { MovetaPatientChunk, Patient } from "../../../api_common/generic_types/patient";
 const config = require('config');
 
 type Combine<
@@ -37,14 +39,20 @@ type EntityProvider<TPrimary extends ReadOnlyEntityDatabase<any, any>, TSecondar
     };
     entities: TEntity[];
     deleted: DeletableChunk[];
+    updateStrategy: EDatabaseChangeDetection
 };
 
+enum EDatabaseChangeDetection {
+    POLL, PUSH
+}
 
 type EntityProviders = {
     customer: EntityProvider<MovetaCustomerEntityDatabase, [IntranetSqliteCustomerEntityDatabase], Customer>,
+    patient: EntityProvider<MovetaPatientEntityDatabase, [IntranetSqlitePatientEntityDatabase], Patient>,
     business: EntityProvider<MovetaBusinessEntityDatabase, [IntranetSqliteBusinessEntityDatabase], Business>,
     drugs: EntityProvider<MovetaDrugEntityDatabase, [IntranetSqliteDrugEntityDatabase], Drug>,
     drugsExternal: EntityProvider<HitDrugEntityDatabase, [DummyEntityDatabase], Drug>,
+    contactsExternal: EntityProvider<CarddavCustomerDatabase, [DummyEntityDatabase], Vcard>
 };
 
 type DataSourceCombinationResult<
@@ -103,7 +111,17 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new IntranetSqliteCustomerEntityDatabase(this.sqlite())]
                 },
                 entities: [],
-                deleted: []
+                deleted: [],
+                updateStrategy: EDatabaseChangeDetection.POLL
+            },
+            patient: {
+                sources: {
+                    primary: new MovetaPatientEntityDatabase(),
+                    secondary: [new IntranetSqlitePatientEntityDatabase(this.sqlite())]
+                },
+                entities: [],
+                deleted: [],
+                updateStrategy: EDatabaseChangeDetection.POLL
             },
             business: {
                 sources: {
@@ -111,7 +129,8 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new IntranetSqliteBusinessEntityDatabase(this.sqlite())]
                 },
                 entities: [],
-                deleted: []
+                deleted: [],
+                updateStrategy: EDatabaseChangeDetection.POLL
             },
             drugs: {
                 sources: {
@@ -119,7 +138,8 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new IntranetSqliteDrugEntityDatabase(this.sqlite())]
                 },
                 entities: [],
-                deleted: []
+                deleted: [],
+                updateStrategy: EDatabaseChangeDetection.POLL
             },
             drugsExternal: {
                 sources: {
@@ -127,9 +147,53 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     secondary: [new DummyEntityDatabase()]
                 },
                 entities: [],
-                deleted: []
+                deleted: [],
+                updateStrategy: EDatabaseChangeDetection.POLL
+            },
+            contactsExternal: {
+                sources: {
+                    primary: new CarddavCustomerDatabase(),
+                    secondary: [new DummyEntityDatabase()]
+                },
+                entities: [],
+                deleted: [],
+                updateStrategy: EDatabaseChangeDetection.PUSH
             }
         };
+    }
+
+    public pushDatabaseChangeNotification(roDatabase: typeof ReadOnlyEntityDatabase<any, any>): Promise<void> {
+        return new Promise<void>((res, rej) => {
+            return this.updateEntityMutex.runExclusive(async () => {
+                if (roDatabase == MovetaCustomerEntityDatabase
+                    && this.entityProviders.customer.updateStrategy == EDatabaseChangeDetection.PUSH
+                ) {
+                    // not implemented
+                }
+                if (roDatabase == MovetaBusinessEntityDatabase
+                    && this.entityProviders.business.updateStrategy == EDatabaseChangeDetection.PUSH
+                ) {
+                    // not implemented
+                }
+                if (roDatabase == MovetaDrugEntityDatabase
+                    && this.entityProviders.drugs.updateStrategy == EDatabaseChangeDetection.PUSH
+                ) {
+                    // not implemented
+                }
+                if (roDatabase == HitDrugEntityDatabase
+                    && this.entityProviders.drugsExternal.updateStrategy == EDatabaseChangeDetection.PUSH
+                ) {
+                    // not implemented
+                }
+                if (roDatabase == CarddavCustomerDatabase
+                    && this.entityProviders.contactsExternal.updateStrategy == EDatabaseChangeDetection.PUSH
+                ) {
+                    await this.buildCombinedEntities("contactsExternal", this.entityProviders.contactsExternal, undefined);
+                }
+                this.logger().info("Processed entity database update push!", { databaseRequest: roDatabase.constructor.name });
+                res();
+            });
+        });
     }
 
     protected sqliteTableCreate(): SqlUpdate[] | undefined {
@@ -144,6 +208,15 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                    altgpsstreet VARCHAR(64), \
                    altgpsplz NUMBER, \
                    altgpsplace VARCHAR(64)\
+                );"
+        },
+        {
+            params: [],
+            update: "CREATE TABLE IF NOT EXISTS patients (\
+                   patken CHAR(8) PRIMARY KEY, \
+                   changed DATETIME, \
+                   deleted DATETIME NOT NULL, \
+                   dummy CHAR(1) \
                 );"
         },
         {
@@ -180,9 +253,11 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             return {
                 statusCode: 200, responseObject: {
                     customers: this.entityProviders.customer.entities,
+                    patients: this.entityProviders.patient.entities,
                     businesses: this.entityProviders.business.entities,
                     drugs: this.entityProviders.drugs.entities,
-                    drugsExternal: this.entityProviders.drugsExternal.entities
+                    drugsExternal: this.entityProviders.drugsExternal.entities,
+                    contactsExternal: this.entityProviders.contactsExternal.entities
                 }, error: undefined
             };
         });
@@ -197,7 +272,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     let localBusinessEqualityCheck = {...localBusiness};
                     localBusinessEqualityCheck.changed = business.changed;
                     if(!isDeepStrictEqual(localBusinessEqualityCheck, business)) {
-                        return { error: undefined, responseObject: {mergeConflict: true, businessReadback: localBusiness}, statusCode: 200};
+                        return { error: undefined, responseObject: {mergeConflict: true, requestInvalidated: false, businessReadback: localBusiness}, statusCode: 200};
                     }
                 }
 
@@ -207,11 +282,39 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     return { error: "Error reading back business!", responseObject: undefined, statusCode: 500};
                 } else {
                     this.logger().info("Successfully wrote business patch to database!", {business: business});
-                    return { error: undefined, responseObject: {businessReadback: patchedBusiness, mergeConflict: false}, statusCode: 200};
+                    return { error: undefined, responseObject: {businessReadback: patchedBusiness, requestInvalidated: false, mergeConflict: false}, statusCode: 200};
                 }
             } catch(err) {
                 this.logger().error("Error writing business patch to database!", {business: business, error: err});
                 return { error: "Error updating business!", responseObject: undefined, statusCode: 500};
+            }
+        });
+        this.postJson<ApiInterfacePatchPatientIn, ApiInterfacePatchPatientOut>("patch-patient", async (req, user) => {
+            let patient = req.body.patient;
+            try {
+                let localPatient = this.entityProviders.patient.entities.find(locEntity => locEntity.commonId == patient.commonId);
+                if (!localPatient) {
+                    return { error: "Patient to patch does not exist with given commonId!", responseObject: undefined, statusCode: 400};
+                }
+                if (localPatient.changed != patient.changed && !req.body.forcePush) {
+                    let localPatientEqualityCheck = {...localPatient};
+                    localPatientEqualityCheck.changed = patient.changed;
+                    if(!isDeepStrictEqual(localPatientEqualityCheck, patient)) {
+                        return { error: undefined, responseObject: {mergeConflict: true, requestInvalidated: false, patientReadback: localPatient}, statusCode: 200};
+                    }
+                }
+
+                let patchedPatient = await this.addOrUpdatePatientEntry(patient);
+                if (patchedPatient === undefined) {
+                    this.logger().info("Error patching patient entry! Seems like it worked, but readback failed!", {patient: patient});
+                    return { error: "Error reading back patient!", responseObject: undefined, statusCode: 500};
+                } else {
+                    this.logger().info("Successfully wrote patient patch to database!", {patient: patient});
+                    return { error: undefined, responseObject: {patientReadback: patchedPatient, requestInvalidated: false, mergeConflict: false}, statusCode: 200};
+                }
+            } catch(err) {
+                this.logger().error("Error writing patient patch to database!", {patient: patient, error: err});
+                return { error: "Error updating patient!", responseObject: undefined, statusCode: 500};
             }
         });
         this.postJson<ApiInterfacePatchCustomerIn, ApiInterfacePatchCustomerOut>("patch-customer", async (req, user) => {
@@ -225,7 +328,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     let localCustomerEqualityCheck = {...localCustomer};
                     localCustomerEqualityCheck.changed = customer.changed;
                     if(!isDeepStrictEqual(localCustomerEqualityCheck, customer)) {
-                        return { error: undefined, responseObject: {customerReadback: localCustomer, mergeConflict: true}, statusCode: 200};
+                        return { error: undefined, responseObject: {customerReadback: localCustomer, requestInvalidated: false, mergeConflict: true}, statusCode: 200};
                     }
                 }
 
@@ -235,7 +338,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     return { error: "Error reading back customer!", responseObject: undefined, statusCode: 500};
                 } else {
                     this.logger().info("Successfully wrote customer patch to database!", {customer: customer});
-                    return { error: undefined, responseObject: {customerReadback: patchedCustomer, mergeConflict: false}, statusCode: 200};
+                    return { error: undefined, responseObject: {customerReadback: patchedCustomer, requestInvalidated: false, mergeConflict: false}, statusCode: 200};
                 }
             } catch(err) {
                 this.logger().error("Error writing customer patch to database!", {customer: customer, error: err});
@@ -253,7 +356,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     let localDrugEqualityCheck = {...localDrug};
                     localDrugEqualityCheck.changed = drug.changed;
                     if(!isDeepStrictEqual(localDrugEqualityCheck, drug)) {
-                        return { error: undefined, responseObject: {drugReadback: localDrug, mergeConflict: true}, statusCode: 200};
+                        return { error: undefined, responseObject: {drugReadback: localDrug, requestInvalidated: false, mergeConflict: true}, statusCode: 200};
                     }
                 }
 
@@ -263,7 +366,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     return { error: "Error reading back drug!", responseObject: undefined, statusCode: 500};
                 } else {
                     this.logger().info("Successfully wrote drug patch to database!", {drug: drug});
-                    return { error: undefined, responseObject: {drugReadback: patchedDrug, mergeConflict: false}, statusCode: 200};
+                    return { error: undefined, responseObject: {drugReadback: patchedDrug, requestInvalidated: false, mergeConflict: false}, statusCode: 200};
                 }
             } catch(err) {
                 this.logger().error("Error writing drug patch to database!", {drug: drug, error: err});
@@ -295,36 +398,59 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         this.logger().info("Building entities view using pegasus and intranet data!.");
 
         try {
-            let customerData = (await this.buildCombinedEntities("customers", this.entityProviders.customer, undefined));
-            for (let obs of this.dataObservers) {
-                for (let del of customerData.newlyDeletedEntities) {
-                    await obs.entityDeleted(EntityType.CUSTOMER, del);
-                }
-                for (let newly of customerData.newlyDeletedEntities) {
-                    await obs.entityAdded(EntityType.CUSTOMER, newly)
-                }
-            }
-
-            let businessData = (await this.buildCombinedEntities("businesses", this.entityProviders.business, undefined));
-            for (let obs of this.dataObservers) {
-                for (let del of businessData.newlyDeletedEntities) {
-                    await obs.entityDeleted(EntityType.BUSINESS, del);
-                }
-                for (let newly of businessData.newlyDeletedEntities) {
-                    await obs.entityAdded(EntityType.BUSINESS, newly)
+            if (this.entityProviders.customer.updateStrategy == EDatabaseChangeDetection.POLL) {
+                let customerData = (await this.buildCombinedEntities("customers", this.entityProviders.customer, undefined));
+                for (let obs of this.dataObservers) {
+                    for (let del of customerData.newlyDeletedEntities) {
+                        await obs.entityDeleted(EntityType.CUSTOMER, del);
+                    }
+                    for (let newly of customerData.newlyAddedEntities) {
+                        await obs.entityAdded(EntityType.CUSTOMER, newly)
+                    }
                 }
             }
 
-            let drugData = (await this.buildCombinedEntities("drugs", this.entityProviders.drugs, undefined));
-            for (let obs of this.dataObservers) {
-                for (let del of drugData.newlyDeletedEntities) {
-                    await obs.entityDeleted(EntityType.DRUG, del);
-                }
-                for (let newly of drugData.newlyDeletedEntities) {
-                    await obs.entityAdded(EntityType.DRUG, newly)
+            if (this.entityProviders.patient.updateStrategy == EDatabaseChangeDetection.POLL) {
+                let patientData = (await this.buildCombinedEntities("patients", this.entityProviders.patient, undefined));
+                for (let obs of this.dataObservers) {
+                    for (let del of patientData.newlyDeletedEntities) {
+                        await obs.entityDeleted(EntityType.PATIENT, del);
+                    }
+                    for (let newly of patientData.newlyAddedEntities) {
+                        await obs.entityAdded(EntityType.PATIENT, newly)
+                    }
                 }
             }
-            await this.buildCombinedEntities("drugsExternal", this.entityProviders.drugsExternal, undefined);
+
+            if (this.entityProviders.business.updateStrategy == EDatabaseChangeDetection.POLL) {
+                let businessData = (await this.buildCombinedEntities("businesses", this.entityProviders.business, undefined));
+                for (let obs of this.dataObservers) {
+                    for (let del of businessData.newlyDeletedEntities) {
+                        await obs.entityDeleted(EntityType.BUSINESS, del);
+                    }
+                    for (let newly of businessData.newlyAddedEntities) {
+                        await obs.entityAdded(EntityType.BUSINESS, newly)
+                    }
+                }
+            }
+
+            if (this.entityProviders.drugs.updateStrategy == EDatabaseChangeDetection.POLL) {
+                let drugData = (await this.buildCombinedEntities("drugs", this.entityProviders.drugs, undefined));
+                for (let obs of this.dataObservers) {
+                    for (let del of drugData.newlyDeletedEntities) {
+                        await obs.entityDeleted(EntityType.DRUG, del);
+                    }
+                    for (let newly of drugData.newlyAddedEntities) {
+                        await obs.entityAdded(EntityType.DRUG, newly)
+                    }
+                }
+            }
+            if (this.entityProviders.drugsExternal.updateStrategy == EDatabaseChangeDetection.POLL) {
+                await this.buildCombinedEntities("drugsExternal", this.entityProviders.drugsExternal, undefined);
+            }
+            if (this.entityProviders.contactsExternal.updateStrategy == EDatabaseChangeDetection.POLL) {
+                await this.buildCombinedEntities("contactsExternal", this.entityProviders.contactsExternal, undefined);
+            }
         } catch (err) {
             this.logger().error(
                 "Error updating internal representation of databases! " +
@@ -552,6 +678,22 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         return entities;
     }
 
+    public async getPatientEntries(): Promise<Patient[]> {
+        await this.entitiesLoadedPromise;
+        await this.updateEntityMutex.acquire();
+        let entities = this.entityProviders.patient.entities;
+        this.updateEntityMutex.release();
+        return entities;
+    }
+    public async getDeletedPatientEntries(): Promise<DeletableChunk[]> {
+        await this.entitiesLoadedPromise;
+        await this.updateEntityMutex.acquire();
+        let entities = this.entityProviders.patient.deleted;
+        this.updateEntityMutex.release();
+        return entities;
+    }
+
+
     public async getDrugEntities(): Promise<Drug[]> {
         await this.entitiesLoadedPromise;
         await this.updateEntityMutex.acquire();
@@ -575,6 +717,14 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
         return entities;
     }
 
+    public async getExternalCarddavContacts(): Promise<Vcard[]> {
+        await this.entitiesLoadedPromise;
+        await this.updateEntityMutex.acquire();
+        let entities = this.entityProviders.contactsExternal.entities;
+        this.updateEntityMutex.release();
+        return entities;
+    }
+
     public async addOrUpdateCustomerEntry(entity: Customer): Promise<Customer | undefined> {
         await this.entitiesLoadedPromise;
         return this.updateEntityMutex.runExclusive(async () => {
@@ -583,6 +733,18 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 cb.newlyAddedEntities.forEach(newE => obs.entityAdded(EntityType.CUSTOMER, newE));
                 cb.newlyDeletedEntities.forEach(newE => obs.entityDeleted(EntityType.CUSTOMER, newE));
                 obs.entityModified(EntityType.CUSTOMER, entity);
+            });
+            return cb.entity;
+        });
+    }
+    public async addOrUpdatePatientEntry(entity: Patient): Promise<Patient | undefined> {
+        await this.entitiesLoadedPromise;
+        return this.updateEntityMutex.runExclusive(async () => {
+            let cb = await this.addOrStoreEntity(entity, this.entityProviders.patient)
+            this.dataObservers.forEach(obs => {
+                cb.newlyAddedEntities.forEach(newE => obs.entityAdded(EntityType.PATIENT, newE));
+                cb.newlyDeletedEntities.forEach(newE => obs.entityDeleted(EntityType.PATIENT, newE));
+                obs.entityModified(EntityType.PATIENT, entity);
             });
             return cb.entity;
         });

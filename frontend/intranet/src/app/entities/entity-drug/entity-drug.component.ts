@@ -93,7 +93,6 @@ export class EntityDrugComponent implements ControlValueAccessor, AfterViewInit 
 	drugSelected(drug: Drug | undefined) {
 		if (drug) {
 			this.drugFormGroup.patchValue({
-				forms: drug.forms,
 				name: drug.name,
 				shortsearch: drug.shortsearch,
 				znr: drug.znr,
@@ -101,6 +100,11 @@ export class EntityDrugComponent implements ControlValueAccessor, AfterViewInit 
 				reportabilityVerifierMarkedErronous: drug.reportabilityVerifierMarkedErronous,
 				changed: drug.changed
 			}, {emitEvent: false})
+
+			this.drugFormGroup.controls.forms.clear();
+			this.drugFormGroup.setControl('forms', this.formBuilder.array(
+				drug.forms.map(form => new FormControl<DrugPackage>(form, Validators.required))
+			))
 
 			Object.entries(this.drugFormGroup.controls).filter(e => this.WRITABLE_ENTRIES.includes(e[0] as keyof Drug)).forEach(e => e[1].enable({emitEvent: false}));
 		} else {

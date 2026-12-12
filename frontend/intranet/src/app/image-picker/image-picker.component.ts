@@ -39,7 +39,7 @@ export class ImagePickerComponent implements ControlValueAccessor {
 	@ViewChild('imageSelector') imageSelector!: ElementRef<HTMLInputElement>;
 	changeEvent: (newValue: string) => void = (_) => {};
 
-	constructor(protected controlDir: NgControl) {
+	constructor(protected controlDir: NgControl, private element: ElementRef) {
 		controlDir.valueAccessor = this;
 	}
 
@@ -103,5 +103,9 @@ export class ImagePickerComponent implements ControlValueAccessor {
 			this.removeImage();
 		}
 		this.overlayShown = false;
+	}
+
+	getDOM() {
+		return this.element;
 	}
 }

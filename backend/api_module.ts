@@ -36,7 +36,8 @@ export abstract class ApiModule {
     abstract modname(): string;
     abstract registerEndpoints(): void;
     abstract initialize(): any;
-    
+    async allModulesInitialized() {}
+
     basepath(): string {
         return "/module/" + this.modname();
     }

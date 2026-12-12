@@ -7,22 +7,11 @@ import * as path from 'path';
 import * as kerberos from './framework/kerberos-handler';
 import * as ssl from './ssl/ssl';
 
-/**
- * Endpoint modules
- */
-import { EntityType } from '../api_common/generic_types/chunk';
-import { Customer } from '../api_common/generic_types/customer';
-import { EWebdavUserPrivilege, WebdavSResourceType } from '../api_common/generic_types/vcard';
 import { ApiModule } from './api_module';
 import { DeploymentType } from './deployment';
 import { AdfsOidc } from './framework/adfs_oidc_instance';
 import * as ors from './framework/openrouteservice';
 import { RepeatedTaskScheduler } from './framework/scheduled_events';
-import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './framework/webdav/elements/storage_elements';
-import { WebdavHref } from './framework/webdav/elements/xml/webdav_xmlelements';
-import { VCard3, VCard3AdrType, VCard3Tel, VCard3TelType } from './framework/webdav/vcard';
-import { WebDAVServer } from './framework/webdav/webdav_server';
-import { WebdavMemoryStorage } from './framework/webdav/webdav_memory_storage';
 import { getLogger } from './logger';
 import { ApiModuleAuth } from './modules/auth/api_auth';
 import { ApiModuleCustomerLdapMirror } from './modules/customer_ldap_mirror/api_customer_ldap_mirror';
@@ -32,10 +21,9 @@ import { ApiModuleMeta } from './modules/meta/api_meta';
 import { ApiModuleNews } from './modules/news/api_news';
 import { ApiModuleQs } from './modules/qs/api_qs';
 import { ApiModuleTravelExpenses } from './modules/travel-expenses/api_travel-expenses';
-import { WebdavStorageController } from './framework/webdav/webdav_storage_controller';
-import { WebdavEntityStorage } from './framework/webdav/webdav_entity_storage';
 import { ApiModuleCarddav } from './modules/carddav/api_carddav';
 
+const isMain = require.main === module;
 
 // ensure c-binding libraries correctly use UTF8 encoding.
 const libc = koffi.load('libc.so.6');
@@ -99,7 +87,7 @@ async function runSecureRedirectServer() {
     redirectionLogger.info("Secure redirect server is running on port 80!");
 }
 
-async function startup() {
+export async function startup(modules: (typeof ApiModule)[] | undefined) {
     // Change directory to project root (ts-files)
     const projectRoot = require('path').resolve('./');
     process.chdir(projectRoot);
@@ -129,7 +117,7 @@ async function startup() {
     const app = express();
 
     moduleLogger.info("started server");
-    const apiModules = [
+    let apiModules = [
         ApiModuleEntities,
         ApiModuleMeta,
         ApiModuleAuth,
@@ -140,6 +128,9 @@ async function startup() {
         ApiModuleCustomerLdapMirror,
         ApiModuleCarddav
     ];
+    if (modules !== undefined) {
+        apiModules = apiModules.filter(mod => modules.includes(mod));
+    }
 
     ssl.initSSL();
     repeatedTaskScheduler.schedulerInit();
@@ -160,6 +151,10 @@ async function startup() {
         await apiModule.initialize();
         apiModule.registerEndpoints();
         apiModulesInstances.push(apiModule);
+    }
+
+    for(let apiModule of apiModulesInstances) {
+        await apiModule.allModulesInitialized();
     }
     moduleLoaderLogger.info("Finished module loader ---");
 
@@ -186,7 +181,11 @@ async function startup() {
     https.createServer(ssl.SSL_OPTIONS, app).listen(443);
 }
 
-startup();
+if (isMain) {
+    startup(undefined);
+} else {
+    console.log("--- Index seems to be imported as module, no initial startup ran! Execute startup() manually ---");
+}
 
 export function getApiModule<T = ApiModule>(apiModuleClass: { new(...args: any[]): T }): T | undefined {
     for (let apiModule of apiModulesInstances) {

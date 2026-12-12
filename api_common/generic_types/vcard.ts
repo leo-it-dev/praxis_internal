@@ -1,3 +1,4 @@
+import { VCard3 } from "../webdav/vcard3";
 import { Chunk, CombinedEntity, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk } from "./chunk"
 
 export enum WebdavSResourceType {
@@ -38,7 +39,7 @@ export enum EWebdavUserPrivilege {
 
 export type IntranetVcardChunk = DeletableChunk & {
     changed: number,
-    vcard: string,
+    vcard: VCard3 | undefined,
     entityType: WebdavSResourceType[],
     principalUsername: string,
     principalPassword: string,
@@ -46,6 +47,8 @@ export type IntranetVcardChunk = DeletableChunk & {
     displayName: string,
     internalType: string,
     addressbookHome: string,
+
+    _moveToDifferentAddressBook: Vcard | undefined;
 }
 
 export type Vcard = CombinedEntity & IntranetVcardChunk;
@@ -53,12 +56,13 @@ export const EMPTY_VCARD: Vcard = {
     commonId: "",
     changed: 0,
     deleted: DELETABLE_CHUNK_NOT_DELETED,
-    vcard: "",
+    vcard: new VCard3([]),
     entityType: [],
     principalPassword: "",
     principalUsername: "",
     acl: new Map(),
     displayName: "",
     internalType: "",
-    addressbookHome: ""
+    addressbookHome: "",
+    _moveToDifferentAddressBook: undefined
 }

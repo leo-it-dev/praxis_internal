@@ -1,4 +1,4 @@
 @if(this.hintModel.text !== '') {
-    <div [style.background-color]="this.hintModel.color" class="dropdownRowHint" (mouseover)="showTooltip($event)">{{this.hintModel.text}}</div>
+    <div [class.clickable]="this.hintModel.clickable" [style.background-color]="this.hintModel.color" [style.color]="this.hintModel.textColor" class="dropdownRowHint" (mouseover)="showTooltip($event)">{{this.hintModel.text}}</div>
     <div #tooltip class="tooltip">{{this.hintModel.tooltip}}</div>
 }

@@ -8,11 +8,15 @@ export class WebdavMemoryStorage implements WebdavStorageInterface {
     private deletedContacts: Map<string, number> = new Map();
     private storageInterface: IWebdavStorageDirty | undefined = undefined;
 
-    constructor(private root: WebdavSResource) {
-        this.treeRoot = {
-            childs: [],
-            parent: undefined,
-            resource: root
+    constructor(private root: WebdavSResource | WebdavTreeElement) {
+        if (root instanceof WebdavSResource) {
+            this.treeRoot = {
+                childs: [],
+                parent: undefined,
+                resource: root
+            }
+        } else {
+            this.treeRoot = root;
         }
     }
 
@@ -31,7 +35,7 @@ export class WebdavMemoryStorage implements WebdavStorageInterface {
             this.deletedContacts.delete(child.resourceUri.path);
         }
         parent.childs.push(child);
-        this.storageInterface?.markSyncTokenDirty(child);
+        this.storageInterface?.markSyncTokenDirtyUp(child);
         return Promise.resolve();
     }
     dropResource(resource: WebdavTreeElement, deletedTime: number): Promise<void> {
@@ -39,7 +43,7 @@ export class WebdavMemoryStorage implements WebdavStorageInterface {
             return Promise.reject();
         }
         resource.parent.childs = resource.parent?.childs.filter(c => c.resource.resourceUri.path != resource.resource.resourceUri.path);
-        this.storageInterface?.markSyncTokenDirty(resource);
+        this.storageInterface?.markSyncTokenDirtyUp(resource);
         return Promise.resolve();
     }
     

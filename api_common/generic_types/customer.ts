@@ -15,7 +15,8 @@ export type MovetaCustomerChunk = Chunk & {
     fax: string | undefined, // ktelfax
     email: string, // kemail
     birthday: Date | null // kgebdat
-    uid: number // kid
+    uid: number // kid,
+    customerGroup: string // kkgr
 }
 
 export type IntranetCustomerChunk = DeletableChunk & {
@@ -50,5 +51,6 @@ export const EMPTY_CUSTOMER: Customer = {
     search: "",
     street: "",
     uid: 0,
-    birthday: null
+    birthday: null,
+    customerGroup: ""
 }

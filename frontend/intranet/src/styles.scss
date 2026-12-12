@@ -80,6 +80,26 @@ body {
     filter: brightness(1.0);
     transition: box-shadow .1s ease-out, filter .1s ease-out;
 }
+.actionButtonUnimportant {
+    appearance: none;
+    -webkit-appearance: none;
+    border: 0px;
+    padding: 10px;
+    font-size: 13pt;
+    font-weight: bold;
+    color: black;
+    width: 100%;
+    cursor: pointer;
+    text-wrap: nowrap;
+    background: var(--background);
+    border-radius: 20px !important;
+    border-color: var(--action-button-gradient-left) !important;
+    box-shadow: 0px 0px 0px black;
+    filter: brightness(1.0);
+    transition: box-shadow .1s ease-out, filter .1s ease-out;
+}
+
+
 .actionButton:active:hover,
 .basicButton:active:hover {
     box-shadow: 0px 0px 5px gray;
@@ -166,7 +186,7 @@ app-search-dropdown.ng-dirty:not(form):not(.ng-invalid) {
     border-radius: 4px;
 }
 input[type=checkbox].ng-dirty:not(form):after {
-    width: 38px !important;
+    width: 28px !important;
 }
 
 ul {
@@ -204,12 +224,12 @@ li {
 
 input[type=checkbox] {
     appearance: none;
-    width: 40px;
-    height: 40px;
-    max-width: 40px;
-    max-height: 40px;
-    min-width: 40px;
-    min-height: 40px;
+    width: 30px;
+    height: 30px;
+    max-width: 30px;
+    max-height: 30px;
+    min-width: 30px;
+    min-height: 30px;
     border-radius: 4px;
     margin: 0;
     position: relative;
@@ -219,12 +239,12 @@ input[type=checkbox]:checked:after {
     display: block;
     content: '✓';
     position: absolute;
-    line-height: 40px;
-    font-size: 25px;
+    line-height: 30px;
+    font-size: 20px;
     top: 50%;
     left: 50%;
-    width: 40px;
-    height: 40px;
+    width: 30px;
+    height: 30px;
     border-radius: 4px;
     text-align: center;
     transform: translate(-50%, -50%);
@@ -238,8 +258,8 @@ input[type=checkbox]:not(:checked):after {
     display: block;
     content: '';
     position: absolute;
-    line-height: 40px;
-    font-size: 25px;
+    line-height: 30px;
+    font-size: 20px;
     top: 50%;
     left: 50%;
     width: 100%;
@@ -266,7 +286,70 @@ input[type=checkbox]:not(:checked):after {
 .mergeConflictContainer app-image-picker:not(.mergeConflict) {
     opacity: .3;
 }
-.mergeConflictContainer {
+.mergeConflictContainer,
+.forceDisable input, .forceDisable label, .forceDisable app-image-picker {
     pointer-events: none;
     user-select: none;
+}
+
+.data-section {
+    position: relative;
+    text-transform: uppercase;
+    font-size: 10pt;
+    line-height: 10pt;
+    height: 10pt;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: nowrap;
+}
+
+.data-section:after {
+    display: block;
+    content: '';
+    position: relative;
+    top: 50%;
+    transform: translateY(-50%);
+    border-bottom: 1px solid var(--shadeLevel2);
+    width: 100%;
+    height: 0px;
+}
+
+.data-section:before {
+    content: attr(data-text);
+    display: block;
+    position: relative;
+    top: 0;
+    left: 0;
+    width: max-content;
+    height: max-content;
+    background-image: linear-gradient(to right, var(--action-button-gradient-left), var(--action-button-gradient-right));
+    z-index: 1;
+    padding-right: 10px;
+    background-clip: text;
+    color: transparent;
+    text-wrap: nowrap;
+}
+
+.data-section.can-collapse {
+    cursor: pointer;
+}
+
+.data-section.can-collapse:after {
+    content: '-';
+    text-align: left;
+    margin-left: 4pt;
+    font-size: 32pt;
+    font-weight: 100;
+    line-height: 0;
+    margin-right: 35px;
+    text-transform: full-width;
+    text-indent: 100%;
+    color: var(--action-button-gradient-right);
+}
+.data-section.can-collapse:has(+ div.collapsed):after {
+    content: '+';
+}
+
+.collapsed {
+    display: none !important;
 }

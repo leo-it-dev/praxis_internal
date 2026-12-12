@@ -1,4 +1,4 @@
-import { AfterViewInit, Component, effect, ElementRef, inject, Injector, Input, Signal, signal } from '@angular/core';
+import { AfterViewInit, Component, effect, ElementRef, inject, Injector, Input, Signal, signal, ViewChild } from '@angular/core';
 import { AbstractControl, ControlValueAccessor, EmailValidator, FormBuilder, FormControl, NgControl, ReactiveFormsModule, ValidationErrors } from '@angular/forms';
 import { Customer } from '../../../../../../api_common/generic_types/customer';
 import { DatepickerComponent } from '../../datepicker/datepicker.component';
@@ -39,6 +39,12 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 	@Input({required: false})
 	public compareCustomer: Signal<Customer | null> = signal(null);
 
+	@Input({required: false})
+	public forceDisable: boolean = false;
+
+	@ViewChild('picture')
+	private picture?: ImagePickerComponent;
+
 	private onChange: (value: Customer | undefined) => void = () => {};
 
 	constructor(private controlDir: NgControl, public injector: Injector, private elRef: ElementRef) {
@@ -74,6 +80,7 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 		email: [{ value: "", disabled: true }],
 		birthday: [{ value: "", disabled: true }], // check if is correct date
 		uid: [{ value: 0, disabled: true }],
+		cgroup: [{ value: "", disabled: true }],
 		movetaCustomerId: [{ value: "", disabled: true }],
 
 		// modifyable data
@@ -116,7 +123,7 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 				birthday: customer.birthday ? DatepickerComponent.serializeDateGerman(customer.birthday) : "",
 				uid: customer.uid,
 				movetaCustomerId: customer.commonId,
-
+				cgroup: customer.customerGroup,
 				changed: customer.changed,
 				altgpsplace: customer.altgpsplace,
 				altgpsplz: customer.altgpsplz,
@@ -158,7 +165,7 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 				altgpsstreet: value.altgpsstreet || null,
 				altgpsplz: value.altgpsplz || null,
 				altgpsplace: value.altgpsplace || null,
-
+				customerGroup: value.cgroup!,
 				commonId: value.movetaCustomerId!,
 				changed: value.changed || 0,
 				deleted: DELETABLE_CHUNK_NOT_DELETED
@@ -169,8 +176,12 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 	}
 
 	ngAfterViewInit(): void {
-		if (this.compareCustomer()) {
+		if (this.compareCustomer() || this.forceDisable) {
 			makeUntabbableRecursive(this.elRef.nativeElement);
 		}
+	}
+
+	getImageDOM(): ImagePickerComponent | undefined {
+		return this.picture;
 	}
 }

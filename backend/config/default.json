@@ -75,7 +75,8 @@
         "SECURITY_GROUP_ALLOW_NEWS": "SomeAdSecurityGroup",
         "SECURITY_GROUP_ALLOW_POST_NEWS": "SomeAdSecurityGroup",
         "SECURITY_GROUP_ALLOW_TRAVEL_EXPENSES_MAP": "SomeAdSecurityGroup",
-        "SECURITY_GROUP_ALLOW_ENTITIES_LIST": "SomeAdSecurityGroup"
+        "SECURITY_GROUP_ALLOW_ENTITIES_LIST": "SomeAdSecurityGroup",
+        "SECURITY_GROUP_ALLOW_CARDDAV_ALTER": "SomeAdSecurityGroup"
     },
     "map": {
         "CENTER_OF_EARTH_LAT": 48.13879175912195,
@@ -103,5 +104,11 @@
         "BASE_DN": "DC=some-dc,DC=some-dc",
         "SSL": false,
         "SCRAPE_INTERVAL_MINUTES": 1440
+    },
+    "carddav-mirror": {
+        "PORT": 444,
+        "USERNAME_PEGASUS": "test-username-peg",
+        "USERNAME_OTHERS": "test-username-oth",
+        "PASSWORD": "some-random-password"
     }
 }
