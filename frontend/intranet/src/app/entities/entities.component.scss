@@ -31,6 +31,12 @@ app-image-picker {
     box-sizing: border-box;
 }
 
+#filter {
+    display: flex;
+    flex-direction: row;
+    column-gap: 10px;
+}
+
 #filter div {
     display: flex;
     flex-direction: row;
@@ -39,7 +45,7 @@ app-image-picker {
     column-gap: 10px;
     padding: 2px;
     border-radius: 4px;
-    width: min-content;
+    width: max-content;
     text-wrap: nowrap;
     box-shadow: 0px 0px 5px gray;
 }

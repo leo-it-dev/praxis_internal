@@ -77,13 +77,14 @@ export class EntitiesComponent extends ModuleComponent {
 	};
 	
 	drugSerializer: IStringify<Drug> = { display: (drug) => ({ text: drug.name + " - " + drug.forms.map(form => form.package + " " + form.unitSuggestion?.name).join(", "), hint: NO_HINT }) };
-	vcardSerializer: IStringify<TaggedVcard> = { display: (vcard) => ({text: vcard.vcard.displayName || (vcard.vcard.vcard?.firstName + " " + vcard.vcard.vcard?.surName), hint: vcard.tag}) };
+	vcardSerializer: IStringify<TaggedVcard> = { display: (vcard) => ({text: vcard.vcard.displayName || (vcard.vcard.vcard?.firstName + " " + vcard.vcard.vcard?.surName).trim(), hint: vcard.tag}) };
 
 	pageInitFinished: Subject<void> = new Subject<void>();
 	offlineModuleStore: OfflineModuleStore;
 	currentSyncEntry: OfflineEntry | undefined = undefined;
 
 	addressbookList: Signal<Vcard[]> = computed(() => this.vcardList().filter(v => v.entityType.includes(WebdavSResourceType.ADDRESS_BOOK)));
+	addressbookSerializer: IStringify<Vcard> = { display: (vcard) => ({ text: vcard.displayName, hint: NO_HINT }) };
 
 	@ViewChild('syncController') syncController?: SyncOnlineControllerComponent;
 	@ViewChild('imageSelector') imageSelector?: ElementRef<HTMLInputElement>;
@@ -136,6 +137,7 @@ export class EntitiesComponent extends ModuleComponent {
 		mergeConflictVcardServer: EMPTY_VCARD,
 
 		filterVcardMustCorrespondToCustomer: [{ value: false, disabled: false }],
+		filterVcardSpecificAddressBook: [{ value: EMPTY_VCARD, disabled: false }]
 	});
 
 	customerMergeConflict: Signal<Customer | null> = toSignal(this.dropdownFormGroup.controls.mergeConflictCustomerServer.valueChanges, { initialValue: EMPTY_CUSTOMER });
@@ -150,6 +152,7 @@ export class EntitiesComponent extends ModuleComponent {
 	vcardLoaded: Signal<Vcard | null> = toSignal(this.dropdownFormGroup.controls.vcardEntity.valueChanges, { initialValue: EMPTY_VCARD });
 
 	filterVcardMustCorrespondToCustomer: Signal<boolean | null> = toSignal(this.dropdownFormGroup.controls.filterVcardMustCorrespondToCustomer.valueChanges, { initialValue: false });
+	filterVcardMustBelongToAddressBook: Signal<Vcard | null> = toSignal(this.dropdownFormGroup.controls.filterVcardSpecificAddressBook.valueChanges, { initialValue: EMPTY_VCARD });
 
 	isMergeConflictBusinessGUIshown = computed(() => !!this.businessMergeConflict()?.commonId);
 	isMergeConflictPatientGUIshown  = computed(() => !!this.patientMergeConflict()?.commonId);
@@ -165,7 +168,10 @@ export class EntitiesComponent extends ModuleComponent {
 
 	vcardListFiltered: Signal<TaggedVcard[]> = computed(() => {
 		let filterCustomers = this.filterVcardMustCorrespondToCustomer();
-		return this.vcardList().map(vcard => {
+		let filterAddressbook = this.filterVcardMustBelongToAddressBook();
+		return this.vcardList()
+			.filter(vcard => vcard.entityType.includes(WebdavSResourceType.RESOURCE))
+			.filter(vcard => filterAddressbook?.commonId ? vcard.commonId.startsWith(filterAddressbook.commonId) : true).map(vcard => {
 			let customer = this.customerList().find(customer => customer.firstName == vcard.vcard?.firstName + " " + vcard.vcard?.surName);
 			if (filterCustomers && !customer) {
 				return undefined;

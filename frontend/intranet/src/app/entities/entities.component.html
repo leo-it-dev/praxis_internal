@@ -48,6 +48,10 @@
                     <input #filterUnionCustomers type="checkbox" id="filterUnionCustomers" [formControl]="dropdownFormGroup.controls.filterVcardMustCorrespondToCustomer">
                     Nur bearbeitete Kunden anzeigen
                 </div>
+                <div>
+                    <app-search-dropdown #filterAddressBookDropdown placeholder="Nach Adressbuch filtern..." [items]="this.addressbookList()"
+                        [serial]="this.addressbookSerializer" [formControl]="dropdownFormGroup.controls.filterVcardSpecificAddressBook"></app-search-dropdown>
+                </div>
             }
         </div>
     </div>

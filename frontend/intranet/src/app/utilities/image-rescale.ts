@@ -6,6 +6,8 @@ export function generateSquareThumbnailBase64(source: HTMLImageElement, targetSi
 
     let renderContext = canvas.getContext('2d')!;
     let aspect = source.naturalWidth / source.naturalHeight;
+    renderContext.fillStyle = "white";
+    renderContext.fillRect(0, 0, targetSize, targetSize);
     
     if (aspect > 1) {
         renderContext.drawImage(source, -Math.abs(1-aspect) * targetSize/2, 0, targetSize * aspect, targetSize);
