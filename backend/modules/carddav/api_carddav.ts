@@ -40,6 +40,14 @@ const emojiAnimalTypeLookup: Record<string, string> = {
     "_default": "🔳"
 }
 
+const customerGroupLookup: Record<string, string> = {
+    "A": "Andere",
+    "K": "Kleintier",
+    "P": "Pferd",
+    "R": "Rind",
+    "S": "Schwein",
+}
+
 export class ApiModuleCarddav extends ApiModuleAuthorized {
 
     private vcardList: Vcard[] = [];
@@ -340,9 +348,10 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
 
         let memo = entity.memo;
 
+        let customerGroup = customerGroupLookup[entity.customerGroup] || entity.customerGroup;
         let abrnames: Record<string, string> = {
             'Suchbegriff': entity.search,
-            'Kundengruppe': entity.customerGroup,
+            'Kundengruppe': customerGroup
         };
 
         if (memo) {
@@ -362,6 +371,7 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
             abrnames[patientType] = patientGroups[patientType].join(', ');
         }
 
+
         let vcard = VCard3.construct(firstName, givenName, firstName + " " + givenName, telephones, [
             {
                 place: entity.place,
@@ -369,7 +379,7 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
                 street: entity.street,
                 type: [ VCard3AdrType.home ]
             }
-        ], entity.commonId, entity.changed, entity.image, memo, undefined, entity.nonpaying ? "⚠️💸" : "", undefined, abrnames);
+        ], entity.commonId, entity.changed, entity.image, memo, undefined, entity.nonpaying ? "⚠️💸" : "", entity.customerGroup, abrnames);
 
         return new WebdavSContact(
             entity.commonId, 
@@ -391,8 +401,8 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
         let rootResourceUri = new WebdavHref("/", WebdavSResourceType.COLLECTION);
         // ---- principals
         let principalsCollectionUri = new WebdavHref("/principals/", WebdavSResourceType.COLLECTION);
-        let phonePrincipalUriPegasus = new WebdavHref("/principals/crddv-mrror-phones-peg/", WebdavSResourceType.PRINCIPAL);
-        let phonePrincipalUriOthers = new WebdavHref("/principals/crddv-mrror-phones-oth/", WebdavSResourceType.PRINCIPAL);
+        let phonePrincipalUriPropose = new WebdavHref("/principals/crddv-mrror-phones-chg/", WebdavSResourceType.PRINCIPAL);
+        let phonePrincipalUriSource = new WebdavHref("/principals/crddv-mrror-phones-src/", WebdavSResourceType.PRINCIPAL);
         // ---- address books
         let addressbookCollectionUri = new WebdavHref("/ab/", WebdavSResourceType.COLLECTION);
 
@@ -404,39 +414,39 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
         let writableAddressBookVetUri    = new WebdavHref("/ab/carddavwrvet/", WebdavSResourceType.ADDRESS_BOOK);
         let writableAddressBookLabUri    = new WebdavHref("/ab/carddavwrlab/", WebdavSResourceType.ADDRESS_BOOK);
         let writableAddressBookPhaUri    = new WebdavHref("/ab/carddavwrpha/", WebdavSResourceType.ADDRESS_BOOK);
-
         let readableAddressBookUri = new WebdavHref("/ab/carddav/", WebdavSResourceType.ADDRESS_BOOK);
+
         let writableAddressBookEditedUri = new WebdavHref("/ab/carddavwredit/", WebdavSResourceType.ADDRESS_BOOK);
 
         // ---- initialize ACL states
-        let ACL_USER_READ_ONLY_PEGASUS = new Map([ 
-            [phonePrincipalUriPegasus, [EWebdavUserPrivilege.READ]],
-            [phonePrincipalUriOthers, []],
+        let ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_CHANGE_PROPOSE = new Map([
+            [phonePrincipalUriPropose, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE, EWebdavUserPrivilege.BIND, EWebdavUserPrivilege.UNBIND, EWebdavUserPrivilege.WRITE_CONTENT]],
+            [phonePrincipalUriSource, []],
         ]);
-        let ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_PEGASUS = new Map([
-            [phonePrincipalUriPegasus, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE, EWebdavUserPrivilege.BIND, EWebdavUserPrivilege.UNBIND, EWebdavUserPrivilege.WRITE_CONTENT]],
-            [phonePrincipalUriOthers, []],
+        let ACL_USER_READ_ONLY_SOURCE_CONTACTS = new Map([ 
+            [phonePrincipalUriSource, [EWebdavUserPrivilege.READ]],
+            [phonePrincipalUriPropose, []],
         ]);
-        let ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_OTHERS = new Map([
-            [phonePrincipalUriOthers, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE, EWebdavUserPrivilege.BIND, EWebdavUserPrivilege.UNBIND, EWebdavUserPrivilege.WRITE_CONTENT]],
-            [phonePrincipalUriPegasus, []],
+        let ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_SOURCE_CONTACTS = new Map([
+            [phonePrincipalUriSource, [EWebdavUserPrivilege.READ, EWebdavUserPrivilege.WRITE, EWebdavUserPrivilege.BIND, EWebdavUserPrivilege.UNBIND, EWebdavUserPrivilege.WRITE_CONTENT]],
+            [phonePrincipalUriPropose, []],
         ]);
 
         // ---- create static webdav resources to register in our webdav server
         let rootResource =                  new WebdavSResource(rootResourceUri, [WebdavSResourceType.COLLECTION], undefined, undefined);
         let principalsCollectionResource =  new WebdavSResource(principalsCollectionUri, [WebdavSResourceType.COLLECTION], undefined, undefined);
         let addressBookHome =               new WebdavSResource(addressbookCollectionUri, [WebdavSResourceType.COLLECTION], undefined, undefined);
-        let phonePrincipalResourcePegasus = new WebdavSPrincipal(phonePrincipalUriPegasus, undefined, config.get("carddav-mirror.USERNAME_PEGASUS"), config.get("carddav-mirror.PASSWORD"), undefined, addressbookCollectionUri);
-        let phonePrincipalResourceOthers =  new WebdavSPrincipal(phonePrincipalUriOthers, undefined, config.get("carddav-mirror.USERNAME_OTHERS"), config.get("carddav-mirror.PASSWORD"), undefined, addressbookCollectionUri);
+        let phonePrincipalResourceSource = new WebdavSPrincipal(phonePrincipalUriSource, undefined, config.get("carddav-mirror.USERNAME_SOURCE"), config.get("carddav-mirror.PASSWORD"), undefined, addressbookCollectionUri);
+        let phonePrincipalResourceChangeProposal =  new WebdavSPrincipal(phonePrincipalUriPropose, undefined, config.get("carddav-mirror.USERNAME_CHANGE_PROPOSAL"), config.get("carddav-mirror.PASSWORD"), undefined, addressbookCollectionUri);
 
-        // accessable for 'pegasus' principle
-        let readonlyAddressBookResource       = new WebdavSAddressBook(readableAddressBookUri, undefined, ACL_USER_READ_ONLY_PEGASUS, "Pegasus-Kunden");
-        let writableEditedAddressBookResource = new WebdavSAddressBook(writableAddressBookEditedUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_PEGASUS, "Änderungsanfragen");
-        // accessable for 'others' principle
-        let writableOthAddressBookResource    = new WebdavSAddressBook(writableAddressBookOthUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_OTHERS, "Sonstiges");
-        let writableLabAddressBookResource    = new WebdavSAddressBook(writableAddressBookLabUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_OTHERS, "Labor");
-        let writableVetAddressBookResource    = new WebdavSAddressBook(writableAddressBookVetUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_OTHERS, "Ärzte");
-        let writablePhaAddressBookResource    = new WebdavSAddressBook(writableAddressBookPhaUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_OTHERS, "Pharmazie");
+        // accessable for 'change-proposal' principle
+        let writableEditedAddressBookResource = new WebdavSAddressBook(writableAddressBookEditedUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_CHANGE_PROPOSE, "Pegasus-Änderungsanfragen");
+        // accessable for 'source' principle
+        let readonlyAddressBookResource       = new WebdavSAddressBook(readableAddressBookUri,    undefined, ACL_USER_READ_ONLY_SOURCE_CONTACTS, "Pegasus-Kunden");
+        let writableOthAddressBookResource    = new WebdavSAddressBook(writableAddressBookOthUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_SOURCE_CONTACTS, "Sonstiges");
+        let writableLabAddressBookResource    = new WebdavSAddressBook(writableAddressBookLabUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_SOURCE_CONTACTS, "Labor");
+        let writableVetAddressBookResource    = new WebdavSAddressBook(writableAddressBookVetUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_SOURCE_CONTACTS, "Ärzte");
+        let writablePhaAddressBookResource    = new WebdavSAddressBook(writableAddressBookPhaUri, undefined, ACL_USER_READ_WRITE_BIND_UNBIND_WRITECONT_SOURCE_CONTACTS, "Pharmazie");
 
         // ---- initialize our storage backend and mount readonly root directory structure
         let storageController = new WebdavStorageController(this.logger());
@@ -444,8 +454,8 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
         storageController.registerStorageBackend(rootResourceUri, memoryStore);
         // ---- register readonly static resources in storage
         let principals = await storageController.registerResource(memoryStore.rootElement, principalsCollectionResource);
-        let phonePrincipalPeg = await storageController.registerResource(principals, phonePrincipalResourcePegasus);
-        let phonePrincipalOth = await storageController.registerResource(principals, phonePrincipalResourceOthers);
+        let phonePrincipalPeg = await storageController.registerResource(principals, phonePrincipalResourceSource);
+        let phonePrincipalOth = await storageController.registerResource(principals, phonePrincipalResourceChangeProposal);
         let addressBookRootMemory = await storageController.registerResource(memoryStore.rootElement, addressBookHome);
         let carddavAddrBook = await storageController.registerResource(addressBookRootMemory, readonlyAddressBookResource);
 

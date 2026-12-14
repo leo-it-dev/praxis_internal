@@ -290,7 +290,7 @@ export class WebDAVServer {
         let username = basicAuth.split(":")[0];
         let password = basicAuth.split(":")[1];
 
-        if ((username != config.get("carddav-mirror.USERNAME_PEGASUS") && username != config.get("carddav-mirror.USERNAME_OTHERS")) || password != config.get("carddav-mirror.PASSWORD")) {
+        if ((username != config.get("carddav-mirror.USERNAME_SOURCE") && username != config.get("carddav-mirror.USERNAME_CHANGE_PROPOSAL")) || password != config.get("carddav-mirror.PASSWORD")) {
             return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {}});
         }
 

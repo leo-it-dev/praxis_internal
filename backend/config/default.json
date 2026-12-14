@@ -107,8 +107,8 @@
     },
     "carddav-mirror": {
         "PORT": 444,
-        "USERNAME_PEGASUS": "test-username-peg",
-        "USERNAME_OTHERS": "test-username-oth",
+        "USERNAME_SOURCE": "test-username-peg",
+        "USERNAME_CHANGE_PROPOSAL": "test-username-oth",
         "PASSWORD": "some-random-password"
     }
 }
