@@ -379,7 +379,7 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
                 street: entity.street,
                 type: [ VCard3AdrType.home ]
             }
-        ], entity.commonId, entity.changed, entity.image, memo, undefined, entity.nonpaying ? "⚠️💸" : "", entity.customerGroup, abrnames);
+        ], entity.commonId, entity.changed, entity.image, memo, undefined, (entity.nonpaying ? "⚠️💸 · " : "") + entity.customerGroup, undefined, abrnames);
 
         return new WebdavSContact(
             entity.commonId, 
