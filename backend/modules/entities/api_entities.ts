@@ -85,6 +85,12 @@ type EntityStoreResult<
     newlyAddedEntities: Set<TEntity>;
 }
 
+type EntityCombinationResults = {
+    customer: EntityCombinationResult<MovetaCustomerEntityDatabase, [IntranetSqliteCustomerEntityDatabase], Customer> | undefined;
+    business: EntityCombinationResult<MovetaBusinessEntityDatabase, [IntranetSqliteBusinessEntityDatabase], Business> | undefined;
+    drug: EntityCombinationResult<MovetaDrugEntityDatabase, [IntranetSqliteDrugEntityDatabase], Drug> | undefined;
+    patients: EntityCombinationResult<MovetaPatientEntityDatabase, [IntranetSqlitePatientEntityDatabase], Patient> | undefined;
+};
 
 export interface IEntityUpdate {
     entityModified(entityType: EntityType, entity: CombinedEntity): Promise<void>;
@@ -382,68 +388,88 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
     private async updateInternalEntitiesRepresentation(finished: () => void): Promise<void> {
         return new Promise(async (res, rej) => {
             await this.updateEntityMutex.acquire();
-            this.buildCombinedEntitiesList().then(_ => {
+            let results: EntityCombinationResults | undefined = undefined;
+            this.buildCombinedEntitiesList().then(_results => {
+                results = _results;
                 this.logger().info("Successfully updated internal entity representation!", { customerCount: this.entityProviders.customer.entities.length, businessCount: this.entityProviders.business.entities.length });
                 this.resolveEntitiesLoaded();
             }).catch(error => {
                 this.logger().error("An error occurred updating our internal entity representation!", { error: error });
-            }).finally(() => {
+            }).finally(async () => {
                 this.updateEntityMutex.release();
+                if (results) {
+                    await this.announceEntityChangesToObservers(results);
+                }
                 finished();
             });
         });
     }
 
-    private async buildCombinedEntitiesList(): Promise<void> {
+    private async announceEntityChangesToObservers(changes: EntityCombinationResults) {
+        if (changes.customer) {
+            for (let obs of this.dataObservers) {
+                for (let del of changes.customer.newlyDeletedEntities) {
+                    await obs.entityDeleted(EntityType.CUSTOMER, del);
+                }
+                for (let newly of changes.customer.newlyAddedEntities) {
+                    await obs.entityAdded(EntityType.CUSTOMER, newly)
+                }
+            }
+        }
+        if (changes.patients) {
+            for (let obs of this.dataObservers) {
+                for (let del of changes.patients.newlyDeletedEntities) {
+                    await obs.entityDeleted(EntityType.PATIENT, del);
+                }
+                for (let newly of changes.patients.newlyAddedEntities) {
+                    await obs.entityAdded(EntityType.PATIENT, newly)
+                }
+            }
+        }
+        if (changes.business) {
+            for (let obs of this.dataObservers) {
+                for (let del of changes.business.newlyDeletedEntities) {
+                    await obs.entityDeleted(EntityType.BUSINESS, del);
+                }
+                for (let newly of changes.business.newlyAddedEntities) {
+                    await obs.entityAdded(EntityType.BUSINESS, newly)
+                }
+            }
+        }
+        if (changes.drug) {
+            for (let obs of this.dataObservers) {
+                for (let del of changes.drug.newlyDeletedEntities) {
+                    await obs.entityDeleted(EntityType.DRUG, del);
+                }
+                for (let newly of changes.drug.newlyAddedEntities) {
+                    await obs.entityAdded(EntityType.DRUG, newly)
+                }
+            }
+        }
+    }
+
+    private async buildCombinedEntitiesList(): Promise<EntityCombinationResults> {
+        let results: EntityCombinationResults = {
+            business: undefined,
+            customer: undefined,
+            drug: undefined,
+            patients: undefined
+        };
+
         this.logger().info("Building entities view using pegasus and intranet data!.");
 
         try {
             if (this.entityProviders.customer.updateStrategy == EDatabaseChangeDetection.POLL) {
-                let customerData = (await this.buildCombinedEntities("customers", this.entityProviders.customer, undefined));
-                for (let obs of this.dataObservers) {
-                    for (let del of customerData.newlyDeletedEntities) {
-                        await obs.entityDeleted(EntityType.CUSTOMER, del);
-                    }
-                    for (let newly of customerData.newlyAddedEntities) {
-                        await obs.entityAdded(EntityType.CUSTOMER, newly)
-                    }
-                }
+                results.customer = (await this.buildCombinedEntities("customers", this.entityProviders.customer, undefined));
             }
-
             if (this.entityProviders.patient.updateStrategy == EDatabaseChangeDetection.POLL) {
-                let patientData = (await this.buildCombinedEntities("patients", this.entityProviders.patient, undefined));
-                for (let obs of this.dataObservers) {
-                    for (let del of patientData.newlyDeletedEntities) {
-                        await obs.entityDeleted(EntityType.PATIENT, del);
-                    }
-                    for (let newly of patientData.newlyAddedEntities) {
-                        await obs.entityAdded(EntityType.PATIENT, newly)
-                    }
-                }
+                results.patients = (await this.buildCombinedEntities("patients", this.entityProviders.patient, undefined));
             }
-
             if (this.entityProviders.business.updateStrategy == EDatabaseChangeDetection.POLL) {
-                let businessData = (await this.buildCombinedEntities("businesses", this.entityProviders.business, undefined));
-                for (let obs of this.dataObservers) {
-                    for (let del of businessData.newlyDeletedEntities) {
-                        await obs.entityDeleted(EntityType.BUSINESS, del);
-                    }
-                    for (let newly of businessData.newlyAddedEntities) {
-                        await obs.entityAdded(EntityType.BUSINESS, newly)
-                    }
-                }
+                results.business = (await this.buildCombinedEntities("businesses", this.entityProviders.business, undefined));
             }
-
             if (this.entityProviders.drugs.updateStrategy == EDatabaseChangeDetection.POLL) {
-                let drugData = (await this.buildCombinedEntities("drugs", this.entityProviders.drugs, undefined));
-                for (let obs of this.dataObservers) {
-                    for (let del of drugData.newlyDeletedEntities) {
-                        await obs.entityDeleted(EntityType.DRUG, del);
-                    }
-                    for (let newly of drugData.newlyAddedEntities) {
-                        await obs.entityAdded(EntityType.DRUG, newly)
-                    }
-                }
+                results.drug = (await this.buildCombinedEntities("drugs", this.entityProviders.drugs, undefined));
             }
             if (this.entityProviders.drugsExternal.updateStrategy == EDatabaseChangeDetection.POLL) {
                 await this.buildCombinedEntities("drugsExternal", this.entityProviders.drugsExternal, undefined);
@@ -459,6 +485,8 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             );
             throw err;
         }
+
+        return results;
     }
 
     private async buildCombinedEntities<
