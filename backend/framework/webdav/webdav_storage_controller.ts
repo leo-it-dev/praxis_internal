@@ -189,8 +189,8 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         if (resource.resource instanceof WebdavSContact) {
             await storage.registerDeletedCustomer(resource.resource.resourceUri.path, deleted);
         }
-        this.logger.info("WebDAV server dropped resource!", {path: resource.resource.resourceUri.path, deletedToken: deleted});
         this.updateSyncTokens(resource, deleted);
+        this.logger.info("WebDAV server dropped resource!", {path: resource.resource.resourceUri.path, deletedToken: deleted});
     }
 
     public getSynchronisationChangesAfter(addressBook: WebdavSAddressBook, syncStamp: number): {addedOrModified: WebdavTreeElement[], deleted: string[]} {

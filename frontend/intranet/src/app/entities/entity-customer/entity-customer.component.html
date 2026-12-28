@@ -30,6 +30,10 @@
         <input type="text" id="memo" formControlName="memo" placeholder="Memotext" />
     </div>
     <div class="cont">
+        <label for="text">Text</label>
+        <textarea id="text" formControlName="text" placeholder="Zusatznotiz"></textarea>
+    </div>
+    <div class="cont">
         <label for="birthday">Geburtstag</label>
         <app-datepicker id="birthday" placeholder="Geburtstag" [formControl]="this.customerFormGroup.controls.birthday"></app-datepicker>
     </div>
@@ -42,15 +46,15 @@
         <input type="text" id="cgroup" formControlName="cgroup" placeholder="Kundengruppe"/>
     </div>
     <div class="cont">
+        <label for="nonpaying">Nichtzahler</label>
+        <input type="checkbox" id="nonpaying" formControlName="nonpaying" placeholder="Nichtzahler"/>
+    </div>
+    <div class="cont">
         <label for="moveta-customer-id">Moveta</label>
         <input type="text" id="moveta-customer-id" formControlName="movetaCustomerId" placeholder="Moveta Kunden ID"/>
     </div>
 
     <h5 class="data-section" data-text="Intranet:"></h5>
-    <div class="cont">
-        <label for="nonpaying">Nichtzahler</label>
-        <input type="checkbox" id="nonpaying" formControlName="nonpaying" placeholder="Nichtzahler" [class.mergeConflict]="this.customerFormGroup.controls.nonpaying.hasError('mergeConflict')"/>
-    </div>
     <div class="cont">
         <label for="gpsstreet">Abw. Anfahrt</label>
         <input type="text" id="gpsstreet" formControlName="altgpsstreet" placeholder="Straße und Hausnummer" [class.mergeConflict]="this.customerFormGroup.controls.altgpsstreet.hasError('mergeConflict')"/>

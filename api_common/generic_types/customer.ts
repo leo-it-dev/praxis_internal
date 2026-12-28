@@ -11,18 +11,20 @@ export type MovetaCustomerChunk = Chunk & {
     phone: string | undefined, // ktel,
     phone2: string | undefined, // ktel2
     handy: string | undefined, // ktelhandy
-    memo: string | undefined, // ktext + kmemo
+    memo: string | undefined, // ktext
+    text: string | undefined,
     fax: string | undefined, // ktelfax
     email: string, // kemail
     birthday: Date | null // kgebdat
     uid: number // kid,
     customerGroup: string // kkgr
+    // derived fields
+    nonpaying: boolean
 }
 
 export type IntranetCustomerChunk = DeletableChunk & {
     changed: number,
     image: string | undefined;
-    nonpaying: boolean;
     altgpsstreet: string | null;
     altgpsplz: number | null;
     altgpsplace: string | null;
@@ -52,5 +54,6 @@ export const EMPTY_CUSTOMER: Customer = {
     street: "",
     uid: 0,
     birthday: null,
-    customerGroup: ""
+    customerGroup: "",
+    text: ""
 }

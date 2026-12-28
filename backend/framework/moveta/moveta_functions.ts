@@ -1,8 +1,11 @@
+import * as config from 'config';
 import { MovetaBusinessChunk } from "../../../api_common/generic_types/business";
 import { MovetaCustomerChunk } from "../../../api_common/generic_types/customer";
 import { DrugUnits, MovetaDrugChunk } from "../../../api_common/generic_types/drug";
 import { MovetaPatientChunk } from "../../../api_common/generic_types/patient";
 import { row, runMovetaSQLQueryCmdLineConvertToUTF8InstallDbIfNeccessary } from "./pegasus_connection";
+
+const MARKER_NON_PAYING_CUSTOMER = config.get("entities.customers.PEGASUS_MEMO_TEXT_MARK_NONPAYING") as string;
 
 const movetaDrugUnitMapping = {
     "kg": DrugUnits.kilogram,
@@ -82,6 +85,9 @@ function processPatientRows(rows: row[]): MovetaPatientChunk[] {
 function processCustomerRows(rows: row[]): MovetaCustomerChunk[] {
     let customers: Array<MovetaCustomerChunk> = [];
     for (let row of rows) {
+        let nonpaying = (row.KMEMO || "").toLowerCase().includes(MARKER_NON_PAYING_CUSTOMER.toLowerCase())
+            || (row.KTEXT || "").toLowerCase().includes(MARKER_NON_PAYING_CUSTOMER.toLowerCase());
+
         customers.push({
             firstName: row.KNAM1,
             givenName: row.KNAM2,
@@ -93,12 +99,14 @@ function processCustomerRows(rows: row[]): MovetaCustomerChunk[] {
             phone2: row.KTEL2,
             handy: row.KTELHANDY,
             memo: row.KMEMO,
+            text: row.KTEXT,
             fax: row.KTELFAX,
             email: row.KEMAIL,
             birthday: isNaN(new Date(row.KGEBDAT).getTime()) ? null : new Date(row.KGEBDAT),
             uid: row.KNR,
             customerGroup: row.KKGR,
             commonId: row.KKEN1,
+            nonpaying: nonpaying
         })
     };
 

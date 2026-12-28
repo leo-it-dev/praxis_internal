@@ -18,7 +18,6 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 		'altgpsplace',
 		'altgpsplz',
 		'altgpsstreet',
-		'nonpaying',
 		'image'
 	];
 
@@ -76,16 +75,17 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 		phone2: [{ value: "", disabled: true }],
 		handy: [{ value: "", disabled: true }],
 		memo: [{ value: "", disabled: true }],
+		text: [{ value: "", disabled: true }],
 		fax: [{ value: "", disabled: true }],
 		email: [{ value: "", disabled: true }],
 		birthday: [{ value: "", disabled: true }], // check if is correct date
 		uid: [{ value: 0, disabled: true }],
 		cgroup: [{ value: "", disabled: true }],
 		movetaCustomerId: [{ value: "", disabled: true }],
+		nonpaying: [{ value: false, disabled: true }],
 
 		// modifyable data
 		image: new FormControl<string>({ value: "", disabled: true }, [this.mergeConflictValidator("image")]),
-		nonpaying: new FormControl<boolean>({ value: false, disabled: true }, [this.mergeConflictValidator("nonpaying")]),
 		altgpsstreet: new FormControl<string>({ value: "", disabled: true }, [this.mergeConflictValidator("altgpsstreet")]),
 		altgpsplz: new FormControl<number>({ value: 0, disabled: true }, [this.mergeConflictValidator("altgpsplz")]),
 		altgpsplace: new FormControl<string>({ value: "", disabled: true }, [this.mergeConflictValidator("altgpsplace")]),
@@ -118,6 +118,7 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 				phone2: customer.phone2 || "",
 				handy: customer.handy || "",
 				memo: customer.memo || "",
+				text: customer.text || "",
 				fax: customer.fax || "",
 				email: customer.email,
 				birthday: customer.birthday ? DatepickerComponent.serializeDateGerman(customer.birthday) : "",
@@ -155,6 +156,7 @@ export class EntityCustomerComponent implements ControlValueAccessor, AfterViewI
 				phone2: value.phone2!,
 				handy: value.handy!,
 				memo: value.memo!,
+				text: value.text!,
 				fax: value.fax!,
 				email: value.email!,
 				birthday: value.birthday ? new Date(value.birthday) : null,

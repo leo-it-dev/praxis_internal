@@ -31,7 +31,6 @@ export class IntranetSqliteCustomerEntityDatabase extends WritableHydrationDatab
                         changed: (row as any)['changed'],
                         deleted: (row as any)['deleted'],
                         image: (row as any)['image'],
-                        nonpaying: (row as any)['nonpaying'] == 1,
                         altgpsplace: (row as any)['altgpsplace'],
                         altgpsplz: (row as any)['altgpsplz'],
                         altgpsstreet: (row as any)['altgpsstreet'],
@@ -50,8 +49,8 @@ export class IntranetSqliteCustomerEntityDatabase extends WritableHydrationDatab
                 chunk.changed = new Date().getTime();
                 let deleted = 0;
                 await this.sqlite.sqlUpdate({
-                    params: [chunk.commonId, chunk.changed, deleted, chunk.image, chunk.nonpaying, chunk.altgpsstreet, chunk.altgpsplz, chunk.altgpsplace],
-                    update: "INSERT OR REPLACE INTO customers(kkenmoveta, changed, deleted, image, nonpaying, altgpsstreet, altgpsplz, altgpsplace) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+                    params: [chunk.commonId, chunk.changed, deleted, chunk.image, chunk.altgpsstreet, chunk.altgpsplz, chunk.altgpsplace],
+                    update: "INSERT OR REPLACE INTO customers(kkenmoveta, changed, deleted, image, altgpsstreet, altgpsplz, altgpsplace) VALUES (?, ?, ?, ?, ?, ?, ?)"
                 });
                 let row = await this.sqlite.sqlFetchFirst("SELECT last_insert_rowid()", []) as any;
                 res(row["last_insert_rowid()"]);
@@ -85,7 +84,6 @@ export class IntranetSqliteCustomerEntityDatabase extends WritableHydrationDatab
             altgpsplz: null,
             altgpsstreet: null,
             image: undefined,
-            nonpaying: false
         }
     }
 }

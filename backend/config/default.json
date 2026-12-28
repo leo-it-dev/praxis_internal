@@ -110,5 +110,10 @@
         "USERNAME_SOURCE": "test-username-peg",
         "USERNAME_CHANGE_PROPOSAL": "test-username-oth",
         "PASSWORD": "some-random-password"
+    },
+    "entities": {
+        "customers": {
+            "PEGASUS_MEMO_TEXT_MARK_NONPAYING": "NUR BARZAHLUNG"
+        }
     }
 }

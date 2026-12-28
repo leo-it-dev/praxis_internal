@@ -2,18 +2,18 @@ import { Mutex } from "async-mutex";
 import { isDeepStrictEqual } from "util";
 import { getRepeatedScheduler } from "../..";
 import { ApiInterfaceEntitiesListOut, ApiInterfacePatchBusinessIn, ApiInterfacePatchBusinessOut, ApiInterfacePatchCustomerIn, ApiInterfacePatchCustomerOut, ApiInterfacePatchDrugIn, ApiInterfacePatchDrugOut, ApiInterfacePatchPatientIn, ApiInterfacePatchPatientOut } from "../../../api_common/api_entities";
-import { ApiInterfaceEmptyIn } from "../../../api_common/backend_call";
+import { ApiInterfaceEmptyIn, ApiInterfaceEmptyOut } from "../../../api_common/backend_call";
 import { Business } from "../../../api_common/generic_types/business";
 import { Chunk, CombinedEntity, DELETABLE_CHUNK_NOT_DELETED, DeletableChunk, EntityType } from "../../../api_common/generic_types/chunk";
 import { Customer } from "../../../api_common/generic_types/customer";
 import { Drug } from "../../../api_common/generic_types/drug";
+import { Patient } from "../../../api_common/generic_types/patient";
 import { Vcard } from "../../../api_common/generic_types/vcard";
 import { UserPermission } from "../../../api_common/permission_types";
 import { ApiModuleAuthorized } from "../../api_module";
 import { SqlUpdate } from "../../framework/sqlite_database";
 import { ReadOnlyEntityDatabase, WritableHydrationDatabase } from "./entity_database";
 import { CarddavCustomerDatabase, DummyEntityDatabase, HitDrugEntityDatabase, IntranetSqliteBusinessEntityDatabase, IntranetSqliteCustomerEntityDatabase, IntranetSqliteDrugEntityDatabase, IntranetSqlitePatientEntityDatabase, MovetaBusinessEntityDatabase, MovetaCustomerEntityDatabase, MovetaDrugEntityDatabase, MovetaPatientEntityDatabase } from "./entity_databases";
-import { MovetaPatientChunk, Patient } from "../../../api_common/generic_types/patient";
 const config = require('config');
 
 type Combine<
@@ -72,6 +72,7 @@ type EntityCombinationResult<
     TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>[]>> = {
 
     entity: TEntity|undefined;
+    modifiedEntities: Set<{old: TEntity, new: TEntity}>;
     newlyDeletedEntities: Set<DeletableChunk>;
     newlyAddedEntities: Set<TEntity>;
 }
@@ -210,7 +211,6 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                    changed DATETIME NOT NULL, \
                    deleted DATETIME NOT NULL, \
                    image TEXT, \
-                   nonpaying INTEGER NOT NULL, \
                    altgpsstreet VARCHAR(64), \
                    altgpsplz NUMBER, \
                    altgpsplace VARCHAR(64)\
@@ -414,6 +414,9 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 for (let newly of changes.customer.newlyAddedEntities) {
                     await obs.entityAdded(EntityType.CUSTOMER, newly)
                 }
+                for (let mod of changes.customer.modifiedEntities) {
+                    await obs.entityModified(EntityType.CUSTOMER, mod.new);
+                }
             }
         }
         if (changes.patients) {
@@ -423,6 +426,9 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 }
                 for (let newly of changes.patients.newlyAddedEntities) {
                     await obs.entityAdded(EntityType.PATIENT, newly)
+                }
+                for (let mod of changes.patients.modifiedEntities) {
+                    await obs.entityModified(EntityType.PATIENT, mod.new);
                 }
             }
         }
@@ -434,6 +440,9 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 for (let newly of changes.business.newlyAddedEntities) {
                     await obs.entityAdded(EntityType.BUSINESS, newly)
                 }
+                for (let mod of changes.business.modifiedEntities) {
+                    await obs.entityModified(EntityType.BUSINESS, mod.new);
+                }
             }
         }
         if (changes.drug) {
@@ -443,6 +452,9 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 }
                 for (let newly of changes.drug.newlyAddedEntities) {
                     await obs.entityAdded(EntityType.DRUG, newly)
+                }
+                for (let mod of changes.drug.modifiedEntities) {
+                    await obs.entityModified(EntityType.DRUG, mod.new);
                 }
             }
         }
@@ -490,7 +502,7 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
     }
 
     private async buildCombinedEntities<
-        TPrimary extends ReadOnlyEntityDatabase<any, any>, 
+        TPrimary extends ReadOnlyEntityDatabase<any, Chunk>, 
         TSecondary extends readonly WritableHydrationDatabase<any, any>[], 
         TEntity extends Combine<EntityOf<TPrimary>, EntityOf<TSecondary[number]>>>(context: string, provider: EntityProvider<TPrimary, TSecondary, TEntity>, commonIdFilter: string|undefined): 
         Promise<EntityCombinationResult<TPrimary, TSecondary, TEntity>> {
@@ -509,6 +521,19 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             provider.sources.secondary
         );
 
+
+        // now we need to compare our newly built entities list with the old one to find entities that changed.
+        // Only then we are able to notify our observers about entities that have changed 
+        let changedEntities: Set<{old: TEntity, new: TEntity}> = new Set();
+        for (let entityOld of provider.entities) {
+            let entityNew = combinedChunks.combinedEntities.find(e => e.commonId == entityOld.commonId);
+            if (entityNew && !isDeepStrictEqual(entityOld, entityNew)) {
+                // new entity found belonging to old entity and details have changed. Notify our observers
+                changedEntities.add({old: entityOld, new: entityNew});
+                this.logger().info("Detected modified entity chunk!", { commonId: entityNew.commonId })
+            }
+        }
+
         // if we just want to update one entity we set commonIdFilter != undefined.
         // If it is undefined we updated all entities, so we store all new entities.
         if (commonIdFilter === undefined) {
@@ -517,7 +542,8 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             return {
                 entity: undefined,
                 newlyDeletedEntities: combinedChunks.newlyDeletedEntities,
-                newlyAddedEntities: combinedChunks.newlyAddedEntities
+                newlyAddedEntities: combinedChunks.newlyAddedEntities,
+                modifiedEntities: changedEntities
             }
         } else {
             // first let's check if the change actually was applied.
@@ -534,7 +560,8 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                     return {
                         entity: provider.entities[providerOldEntityIdx],
                         newlyDeletedEntities: combinedChunks.newlyDeletedEntities,
-                        newlyAddedEntities: combinedChunks.newlyAddedEntities
+                        newlyAddedEntities: combinedChunks.newlyAddedEntities,
+                        modifiedEntities: changedEntities
                     }
                 }
             } else {
@@ -550,7 +577,8 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             return {
                 entity: undefined,
                 newlyDeletedEntities: combinedChunks.newlyDeletedEntities,
-                newlyAddedEntities: combinedChunks.newlyAddedEntities
+                newlyAddedEntities: combinedChunks.newlyAddedEntities,
+                modifiedEntities: changedEntities // we expect this to be empty...
             }
         }
     }
