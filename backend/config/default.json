@@ -109,7 +109,8 @@
         "PORT": 444,
         "USERNAME_SOURCE": "test-username-peg",
         "USERNAME_CHANGE_PROPOSAL": "test-username-oth",
-        "PASSWORD": "some-random-password"
+        "PASSWORD": "some-random-password",
+        "FORCE_UPDATE_COUNTER": 1
     },
     "entities": {
         "customers": {

@@ -32,17 +32,17 @@ export class WebdavAddressbookMultiget implements IWebdavDeserializable<WebdavAd
         let xmlNamespace = new XmlNamespace().deserialize(propfindChild, parentNamespace, nsStore);
 
         for(let [childTag, child] of Object.entries(propfindChild)) {
-            if (childTag.endsWith(":prop")) {
+            if (childTag.endsWith("prop")) {
                 this.type = WebdavPropRequestType.PROP;
                 this.prop = new WebdavProperty().deserialize(child, xmlNamespace, nsStore);
             }
-            if (childTag.endsWith(":allprop")) {
+            if (childTag.endsWith("allprop")) {
                 this.type = WebdavPropRequestType.ALLPROP;
             }
-            if (childTag.endsWith(":propname")) {
+            if (childTag.endsWith("propname")) {
                 this.type = WebdavPropRequestType.PROPNAME;
             }
-            if (childTag.endsWith(":href")) {
+            if (childTag.endsWith("href")) {
                 if (child instanceof Array) {
                     this.href = child.map(c => new WebdavHref().deserialize(c, xmlNamespace, nsStore));
                 } else {
@@ -92,7 +92,7 @@ export class WebdavSyncCollection implements IWebdavDeserializable<WebdavSyncCol
         let xmlNamespace = new XmlNamespace().deserialize(colChild, parentNamespace, nsStore);
 
         for(let [childTag, child] of Object.entries(colChild)) {
-            if (childTag.endsWith(":sync-token")) {
+            if (childTag.endsWith("sync-token")) {
                 let syncUri = (child as any)[0] as string;
                 if (syncUri.includes("/sync")) {
                     this.syncToken = syncUri;
@@ -100,7 +100,7 @@ export class WebdavSyncCollection implements IWebdavDeserializable<WebdavSyncCol
                     this.syncToken = "";
                 }
             }
-            if (childTag.endsWith(":sync-level")) {
+            if (childTag.endsWith("sync-level")) {
                 if ((child as any)[0] == "1") {
                     this.syncCollectionLevel = SyncCollectionLevel.L1;
                 }
@@ -108,11 +108,11 @@ export class WebdavSyncCollection implements IWebdavDeserializable<WebdavSyncCol
                     this.syncCollectionLevel = SyncCollectionLevel.LINFINITE;
                 }
             }
-            if (childTag.endsWith(":limit")) {
+            if (childTag.endsWith("limit")) {
                 this.limit = parseInt(child as string);
             }
 
-            if (childTag.endsWith(":prop")) {
+            if (childTag.endsWith("prop")) {
                 this.prop = new WebdavProperty().deserialize(child, xmlNamespace, nsStore);
             }
         }

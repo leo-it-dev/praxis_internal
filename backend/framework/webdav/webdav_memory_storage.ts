@@ -31,8 +31,8 @@ export class WebdavMemoryStorage implements WebdavStorageInterface {
         return Promise.resolve();
     }
     registerResource(parent: WebdavTreeElement, child: WebdavTreeElement): Promise<void> {
-        if (child instanceof WebdavSContact && this.deletedContacts.has(child.resourceUri.path)) {
-            this.deletedContacts.delete(child.resourceUri.path);
+        if (child.resource instanceof WebdavSContact && this.deletedContacts.has(child.resource.resourceUri.path)) {
+            this.deletedContacts.delete(child.resource.resourceUri.path);
         }
         parent.childs.push(child);
         this.storageInterface?.markSyncTokenDirtyUp(child);

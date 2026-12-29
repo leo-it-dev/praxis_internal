@@ -1,8 +1,9 @@
 import { Logger } from "winston";
 import { EWebdavUserPrivilege, WebdavSResourceType } from "../../../api_common/generic_types/vcard";
-import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from "./elements/storage_elements";
+import { DAVSyncToken, WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from "./elements/storage_elements";
 import { WebdavHref, WebdavPropfindDepth } from "./elements/xml/webdav_xmlelements";
 import { WebdavStorageInterface, WebdavTreeElement } from "./webdav_storage_interface";
+import * as webdav from "./webdav_server";
 
 export interface IWebdavStorageDirty {
     markSyncTokenDirtyUp(resource: WebdavTreeElement): void;
@@ -193,19 +194,19 @@ export class WebdavStorageController implements IWebdavStorageDirty {
         this.logger.info("WebDAV server dropped resource!", {path: resource.resource.resourceUri.path, deletedToken: deleted});
     }
 
-    public getSynchronisationChangesAfter(addressBook: WebdavSAddressBook, syncStamp: number): {addedOrModified: WebdavTreeElement[], deleted: string[]} {
+    public getSynchronisationChangesAfter(addressBook: WebdavSAddressBook, syncStamp: DAVSyncToken): {addedOrModified: WebdavTreeElement[], deleted: string[]} {
         let resources = this.getResources(addressBook.resourceUri);
         let deletedContacts = this.getDeletedContacts(addressBook.resourceUri);
 
         let addedOrModifed: WebdavTreeElement[] = [];
         let deleted = [];
         for (let [uri, tree] of resources.entries()) {
-            if (tree.resource instanceof WebdavSContact && tree.resource.changed > syncStamp) {
+            if (tree.resource instanceof WebdavSContact && tree.resource.changed > syncStamp.change || webdav.FORCE_UPDATE_COUNTER > syncStamp.forceUpdateCounter) {
                 addedOrModifed.push(tree);
             }
         }
         for (let [uri, stamp] of deletedContacts.entries()) {
-            if (stamp > syncStamp) {
+            if (stamp > syncStamp.change || webdav.FORCE_UPDATE_COUNTER > syncStamp.forceUpdateCounter) {
                 deleted.push(uri);
             }
         }

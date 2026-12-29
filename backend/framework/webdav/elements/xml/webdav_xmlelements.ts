@@ -81,10 +81,17 @@ export class XmlNamespace implements IWebdavDeserializable<XmlNamespace> {
         this.nsName = parentNamespace.nsName;
         if (body instanceof Object && "$" in body) {
             let attributeChild = body["$"];
-            let ns = Object.entries(attributeChild).find(e => e[0].startsWith("xmlns:"));
+            let ns = Object.entries(attributeChild).find(e => e[0].startsWith("xmlns"));
             if (ns) {
-                this.nsName = ns[0].split("xmlns:")[1] + ":";
-                nsRegister.registerNamespace(this.nsName, ns[1] as string);
+                if (ns[0].includes("xmlns:")) {
+                    // named namespace
+                    this.nsName = ns[0].split("xmlns:")[1] + ":";
+                    nsRegister.registerNamespace(this.nsName, ns[1] as string);
+                } else {
+                    // default namespace
+                    this.nsName = "";
+                    nsRegister.registerNamespace(this.nsName, ns[1] as string);
+                }
             }
         }
         return this;
@@ -167,8 +174,12 @@ export class WebdavHref implements IWebdavSerializable, IWebdavDeserializable<We
     }
 
     deserialize(body: any, parentNamespace: XmlNamespace, nsStore: XmlNamespaceStore): WebdavHref {
-        new XmlNamespace().deserialize(body, parentNamespace, nsStore);
-        this.href = this.pathToUrl(decodeURI(unescapeXml(body._)), this.type);
+        if (typeof(body) == 'string') { // no namespace, xml parser gave us the string directly
+            this.href = this.pathToUrl(decodeURI(unescapeXml(body)), this.type);
+        } else { // namespaced
+            new XmlNamespace().deserialize(body, parentNamespace, nsStore);
+            this.href = this.pathToUrl(decodeURI(unescapeXml(body._)), this.type);
+        }
         return this;
     }
 
@@ -298,7 +309,7 @@ export class WebdavPropertyValue implements IWebdavSerializable, IWebdavDeserial
         new XmlNamespace().deserialize(propChild, parentNamespace, nsStore);
         let namespaceName = (body[0] as string).includes(":") ? ((body[0] as string).split(":")[0] + ":") : "";
         this.ns = new XmlNamespace(namespaceName);
-        this.propertyName = body[0].split(namespaceName)[1];
+        this.propertyName = namespaceName == "" ? body[0] : body[0].split(namespaceName)[1];
         this.propertyValue = undefined;
         return this;
     }

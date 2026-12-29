@@ -6,7 +6,7 @@ import { Logger } from 'winston';
 import { getServeDomain } from '../..';
 import { EWebdavUserPrivilege, WebdavSResourceType } from '../../../api_common/generic_types/vcard';
 import * as ssl from '../../ssl/ssl';
-import { WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
+import { DAVSyncToken, WebdavSAddressBook, WebdavSContact, WebdavSPrincipal, WebdavSResource } from './elements/storage_elements';
 import { WebdavAddressbookMultiget, WebdavSyncCollection } from './elements/xml/webdav_carddav_xmlelements';
 import { WebdavResourceType } from './elements/xml/webdav_properties';
 import { CALENDAR_NAMESPACE, CALENDAR_NAMESPACE_HREF, CARDDAV_NAMESPACE, CARDDAV_NAMESPACE_HREF, DAV_NAMESPACE, DAV_NAMESPACE_HREF, WebdavCurrentUserPrivilege, WebdavError, WebdavErrorResource, WebdavHref, WebdavMultiStatus, WebdavNeedPrivileges, WebdavPrecondValidSyncToken, WebdavProperty, WebdavPropertyValue, WebdavPropfind, WebdavPropfindDepth, WebdavPropRequestType, WebdavPropStat, WebdavResponse, WebdavResponseDescription, WebdavStatus, XmlNamespace, XmlNamespaceStore } from './elements/xml/webdav_xmlelements';
@@ -15,6 +15,7 @@ import { WebdavTreeElement } from './webdav_storage_interface';
 import { VCard3 } from '../../../api_common/webdav/vcard3';
 
 const WEBDAV_SERVER_PORT = config.get("carddav-mirror.PORT");
+export const FORCE_UPDATE_COUNTER = config.get("carddav-mirror.FORCE_UPDATE_COUNTER") as number;
 
 export function getWebdavServeDomain() {
     return getServeDomain() + ":" + WEBDAV_SERVER_PORT;
@@ -67,9 +68,9 @@ export class WebDAVServer {
 
         // KEEP AT TOP
         this.app.use(this.parseXmlBody.bind(this));
+        this.app.use(this.redirectWellKnown.bind(this));
         this.app.use(this.authenticateWebDAVRequest.bind(this));
         // METHOD HANDLING STARTS HERE
-        this.app.use(this.redirectWellKnown.bind(this));
         this.app.use(this.handleWebDAVRequest.bind(this));
         https.createServer(ssl.SSL_OPTIONS, this.app).listen(WEBDAV_SERVER_PORT);
         logger.info("WebDAV server started up!", { port: WEBDAV_SERVER_PORT });
@@ -272,7 +273,8 @@ export class WebDAVServer {
         if (req.path == "/.well-known/carddav") {
             res
                 .status(301)
-                .setHeader("Location", "/carddav")
+                .setHeader("Location", "/")
+                .setHeader("WWW-Authenticate", "Basic realm=\"CardDAV\"")
                 .send();
         } else {
             next();
@@ -281,10 +283,14 @@ export class WebDAVServer {
 
     authenticateWebDAVRequest(req: express.Request, res: express.Response, next: () => void) {
         if (!req.headers.authorization) {
-            return this.sendResponse(res, {status: ProcessingStatus.BAD_REQUEST, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {}});
+            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {
+                "WWW-Authenticate": "Basic realm=\"CardDAV\""
+            }});
         }
         if (!req.headers.authorization.startsWith("Basic ")) {
-            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {}});
+            return this.sendResponse(res, {status: ProcessingStatus.UNAUTHORIZED, body: "", contentType: ContentType.XML, addInfo: undefined, addHeaders: {
+                "WWW-Authenticate": "Basic realm=\"CardDAV\""
+            }});
         }
         let basicAuth = atob(req.headers.authorization.split("Basic ")[1]);
         let username = basicAuth.split(":")[0];
@@ -598,11 +604,11 @@ export class WebDAVServer {
             return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
         }
 
-        let syncToken = -1;
+        let syncToken: DAVSyncToken | undefined;
         let invalidToken = false;
         try {
             syncToken = WebdavSAddressBook.syncTokenFromUri(new URL(report.syncToken));
-            if (Number.isNaN(syncToken)) {
+            if (syncToken === undefined) {
                 invalidToken = true;
             }
         } catch (e) {
@@ -613,14 +619,13 @@ export class WebDAVServer {
             nsStoreErr.registerNamespace(DAV_NAMESPACE, DAV_NAMESPACE_HREF);
             let precond = new WebdavPrecondValidSyncToken();
             let error = new WebdavError(precond);
-
             return pr(ProcessingStatus.FORBIDDEN, error.serialize(nsStoreErr), ContentType.XML);
         }
 
         let responses: WebdavResponse[] = [];
         let currentSyncToken = resource.resource.getSyncTokenUri();
 
-        let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource.resource, syncToken);
+        let changesSinceToken = this.storage.getSynchronisationChangesAfter(resource.resource, syncToken!);
 
         let userProps = this.generateLivePropertiesUserSpecific(userResource, rootNamespace);
 
@@ -706,9 +711,9 @@ export class WebDAVServer {
     handleReportRequest(req: express.Request, res: express.Response, headers: Map<string, string>, userResource: WebdavSPrincipal): ProcessingResult {
         let childs = Object.entries(req.body);
         for (let [childName, _] of childs) {
-            if (childName.endsWith(":addressbook-multiget")) {
+            if (childName.endsWith("addressbook-multiget")) {
                 return {...this.handleAddressbookMultiget(req, res, headers, userResource), addInfo: "addressbook-multiget"};
-            } else if (childName.endsWith(":sync-collection")) {
+            } else if (childName.endsWith("sync-collection")) {
                 return {...this.handleSyncCollection(req, res, headers, userResource), addInfo: "sync-collection"};
             }
         }

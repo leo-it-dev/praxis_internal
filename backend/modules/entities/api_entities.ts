@@ -323,6 +323,17 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
                 return { error: "Error updating patient!", responseObject: undefined, statusCode: 500};
             }
         });
+        this.postJson<ApiInterfaceEmptyIn, ApiInterfaceEmptyOut>("reload", async (req, user) => {
+            return new Promise(async (res, rej) => {
+                await this.updateInternalEntitiesRepresentation(() => {
+                    res({
+                        error: "",
+                        responseObject: undefined,
+                        statusCode: 200
+                    });
+                });
+            });
+        });
         this.postJson<ApiInterfacePatchCustomerIn, ApiInterfacePatchCustomerOut>("patch-customer", async (req, user) => {
             let customer = req.body.customer;
             try {
@@ -521,14 +532,20 @@ export class ApiModuleEntities extends ApiModuleAuthorized {
             provider.sources.secondary
         );
 
-
         // now we need to compare our newly built entities list with the old one to find entities that changed.
         // Only then we are able to notify our observers about entities that have changed 
         let changedEntities: Set<{old: TEntity, new: TEntity}> = new Set();
         for (let entityOld of provider.entities) {
             let entityNew = combinedChunks.combinedEntities.find(e => e.commonId == entityOld.commonId);
             if (entityNew && !isDeepStrictEqual(entityOld, entityNew)) {
-                // new entity found belonging to old entity and details have changed. Notify our observers
+                // new entity found belonging to old entity and details have changed. Notify our observers, update changed date!
+                
+                for (let hydrationDatabase of provider.sources.secondary) {
+                    hydrationDatabase.addOrModify(entityNew); // we force write the new entity back into the hydration databases.
+                                                              // this forces them to overwrite their changed timestamp and also 
+                                                              // overwrites the changed timestamp inside entityNew.
+                }
+
                 changedEntities.add({old: entityOld, new: entityNew});
                 this.logger().info("Detected modified entity chunk!", { commonId: entityNew.commonId })
             }

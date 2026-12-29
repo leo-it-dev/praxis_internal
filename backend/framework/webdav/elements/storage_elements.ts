@@ -1,6 +1,7 @@
 import { EWebdavUserPrivilege, WebdavSResourceType } from "../../../../api_common/generic_types/vcard";
 import { VCard3 } from "../../../../api_common/webdav/vcard3";
 import { CALENDAR_NAMESPACE, CARDDAV_NAMESPACE, DAV_NAMESPACE, WebdavHref, WebdavPropertyValue, WebdavReport, WebdavReportType, WebdavSupportedReport, XmlNamespace } from "./xml/webdav_xmlelements";
+import * as webdav from "../webdav_server";
 import crypto = require('crypto');
 
 /**
@@ -98,6 +99,31 @@ export class WebdavSContact extends WebdavSResource {
     }
 }
 
+export class DAVSyncToken {
+    constructor(public change: number, public forceUpdateCounter: number) {}
+    toString() {
+        return this.forceUpdateCounter + "-" + this.change;
+    }
+    static fromString(syncToken: string) {
+        if (syncToken.includes("-")) {
+            let change = parseInt(syncToken.split("-")[1]);
+            let fuc = parseInt(syncToken.split("-")[0]);
+
+            if (Number.isNaN(change) ||Number.isNaN(fuc)) {
+                return undefined;
+            }
+            return new DAVSyncToken(change, fuc);
+        } else {
+            let change = parseInt(syncToken);
+
+            if (Number.isNaN(change)) {
+                return undefined;
+            }
+            return new DAVSyncToken(change, 0);
+        }
+    }
+}
+
 export class WebdavSAddressBook extends WebdavSResource {
 
     private syncToken: number = 0;
@@ -144,10 +170,10 @@ export class WebdavSAddressBook extends WebdavSResource {
     }
 
     getSyncTokenUri(): WebdavHref {
-        return new WebdavHref("/sync/" + this.displayName + "/" + this.syncToken, WebdavSResourceType.RESOURCE);
+        return new WebdavHref("/sync/" + this.displayName + "/" + (new DAVSyncToken(this.syncToken, webdav.FORCE_UPDATE_COUNTER)).toString(), WebdavSResourceType.RESOURCE);
     }
 
-    static syncTokenFromUri(url: URL): number {
-        return parseInt(url.pathname.split("/sync/")[1].split("/")[1]);
+    static syncTokenFromUri(url: URL): DAVSyncToken | undefined {
+        return DAVSyncToken.fromString(url.pathname.split("/sync/")[1].split("/")[1]);
     }
 }
