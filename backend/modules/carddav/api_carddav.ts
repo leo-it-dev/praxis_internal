@@ -346,7 +346,7 @@ export class ApiModuleCarddav extends ApiModuleAuthorized {
             telephones.push({ number: entity.fax, type: [VCard3TelType.fax] })
         }
 
-        let memo = entity.memo;
+        let memo = entity.memo + "\n\n" + entity.text;
 
         let customerGroup = customerGroupLookup[entity.customerGroup] || entity.customerGroup;
         let abrnames: Record<string, string> = {
