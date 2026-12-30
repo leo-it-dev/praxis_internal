@@ -97,7 +97,7 @@ export class VCardAttribute {
             }
         }
         line += ":";
-        line += this.value.join(";");
+        line += this.value.join(";").replaceAll("\n", "\\n").replaceAll("\r", "");
 
         for (let off = 74; off < line.length; off += 74) { // line wrapping at 74chars each
             line = line.substring(0, off) + "\n " + line.substring(off);
